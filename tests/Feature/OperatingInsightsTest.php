@@ -202,6 +202,7 @@ class OperatingInsightsTest extends TestCase
     {
         $model = new \App\Services\OperatingInsights(
             app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
+            app(\App\Services\StockSignals::class),
         );
         $tune = new \ReflectionMethod($model, 'tune');
         $history = [];
@@ -212,14 +213,24 @@ class OperatingInsightsTest extends TestCase
                 'special' => $peak ? 'payday_long_weekend' : null, 'net_sales' => $peak ? 20000 : 10000];
         }
 
-        // Default: the trend-aware level forecast, only when it back-tests at least as well as the weekday average
+        // Default: the better trend forecast (recency-weighted v5 or 12-date level v4), unless clearly worse than the weekday average
         [$default] = $tune->invoke($model, $history);
-        $this->assertSame($default['level_mae'] <= $default['weekday_mae'] ? 'level' : 'baseline', $default['mode']);
+        $trend = $default['recency_mae'] <= $default['level_mae'] ? 'recency' : 'level';
+        $this->assertSame(min($default['recency_mae'], $default['level_mae']) <= $default['weekday_mae'] * 1.03 ? $trend : 'baseline', $default['mode']);
         $this->assertArrayHasKey('all', $default['ranges']);
+
+        config(['services.store_weather.forecast_mode' => 'level']);
+        $level = new \App\Services\OperatingInsights(
+            app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
+            app(\App\Services\StockSignals::class),
+        );
+        [$v4] = $tune->invoke($level, $history);
+        $this->assertSame($v4['level_mae'] <= $v4['weekday_mae'] * 1.03 ? 'level' : 'baseline', $v4['mode']);
 
         config(['services.store_weather.forecast_mode' => 'baseline']);
         $plain = new \App\Services\OperatingInsights(
             app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
+            app(\App\Services\StockSignals::class),
         );
         [$baseline] = $tune->invoke($plain, $history);
         $this->assertSame('baseline', $baseline['mode']);
@@ -229,6 +240,7 @@ class OperatingInsightsTest extends TestCase
         config(['services.store_weather.forecast_mode' => 'auto']);
         $fresh = new \App\Services\OperatingInsights(
             app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
+            app(\App\Services\StockSignals::class),
         );
         [$auto] = $tune->invoke($fresh, $history);
         $this->assertSame('factors', $auto['mode']);

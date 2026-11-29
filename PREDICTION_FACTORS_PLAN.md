@@ -34,6 +34,38 @@ Predictions report scores "in likely range". Prep scales with the trend. On the 
 | Weekday average | 24 / 61 | ₱3,369.56 | −₱634 | |
 | Recent trend (v4) | 24 / 61 | ₱3,269.22 | −₱255 | 32 / 52 |
 
+**Recency, stock and money (November 29, 2026, model `weekday-recency-v5`, now the default).** The replay export
+from production (`predictions-replay-latest`) was made with `weekday-baseline-v1` on every date: the trend model
+was not running there. Check `FORECAST_MODE` on the server (unset now means `recency`) and re-run the replay.
+
+- **Recency-weighted level.** Every past service date counts, scaled by its weekday's usual share, with weights
+  that halve every 14, 21 or 28 days (tuned on the store's last 28 back-test dates). No 12-day cliff and no fixed
+  70/30 blend. The tuner uses whichever of v5 and v4 back-tests better, unless both are over 3% worse than the
+  weekday average.
+- **Sold-out days (stock movements).** `StockSignals::soldOutDays` flags a date when a sale ran a tracked recipe
+  ingredient below one serving more than an hour before closing and it was not restocked that day. The till
+  refuses orders then, so those sales show stock, not demand. The tuner tries leaving them out of the level and
+  keeps that only if it lowers the error. Product prep counts a sold-out date as at least that product's busy day.
+  Snapshots and the CSV export get a `sold_out` column, and the Predictions report counts sold-out misses.
+- **Stock check.** The Production Forecast page compares each date's suggested prep with stock on hand (earlier
+  dates first, no restocks): what to buy, what Food to make, the cost to cover it, and which products stock limits.
+- **Money (financial expenses).** From the last 28 days: food cost % (COGS ledger, or stock purchases until it
+  has entries), operating expenses and payroll per service date, and break-even sales. Each date shows expected
+  food cost, gross profit and profit after expenses, and warns when the estimate is below break-even.
+
+Expenses are used for the money check and not as a sales predictor: spending follows sales, so feeding it back
+in would not tell the forecast anything new. On the June–November export's actual sales (simulated replay,
+re-tuned before every date):
+
+| Model | Hits (±10%) | Avg error | Bias |
+| --- | --- | --- | --- |
+| Weekday average (what production ran) | 24 / 62 | ₱3,376 | −₱685 |
+| Recent trend (v4) | 24 / 62 | ₱3,265 | −₱299 |
+| Recency-weighted (v5) | 25 / 62 | ₱3,264 | −₱268 |
+
+v5 is about level with v4 on sales alone. The gain from here is in explaining crash days: sold-out flags will show
+how many misses were stock, not customers, once the export has the new column.
+
 Single-day swings (coefficient of variation 21–31% by weekday) limit hits to about 1 in 3 for any model built on
 these inputs; the range and weekend total are the more useful planning numbers. Closed days have no receipts and
 are left out of training and scoring. `FORECAST_MODE=baseline` or `auto` switches back to the earlier models.

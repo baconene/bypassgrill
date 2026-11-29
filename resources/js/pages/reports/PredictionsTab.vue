@@ -10,10 +10,12 @@ type Prediction = {
     special_day: SpecialDay | null; uplift: number | null; model_version: string;
     range_low: number | null; range_high: number | null;
     observed_rain_mm: number | null; weather_source: 'forecast' | 'history' | 'unavailable';
+    sold_out?: boolean | null;
 };
 type SpecialDay = 'payday_long_weekend' | 'long_weekend' | 'holiday' | 'near_payday';
 type Report = {
     hits: number; misses: number; no_estimate: number; in_range: number; ranged: number; mean_error: number | null; mean_bias: number | null; baseline_mean_error: number | null;
+    sold_out?: number; sold_out_misses?: number;
     first_run: string | null; last_run: string | null; run_days: number; tolerance_pct: number; can_run_replay: boolean;
     predictions: { data: Prediction[]; current_page: number; last_page: number };
 };
@@ -179,7 +181,8 @@ function trace(name: 'estimate' | 'actual') {
                 Pick an earlier date, or use <button type="button" class="text-[#ad3b19] underline" @click="asOf = ''; page = 1">latest per service date</button>
                 to see how each day's forecast turned out.</p>
             <p class="text-sm text-muted-foreground">A hit is within {{ report.tolerance_pct }}% of the estimate. The likely range is where most past days landed around a similar forecast, so it shows how far a normal day can swing.
-                {{ report.no_estimate }} completed dates had sales but too little history for an estimate. Days the store was closed are left out of training and scoring.</p>
+                {{ report.no_estimate }} completed dates had sales but too little history for an estimate. Days the store was closed are left out of training and scoring.
+                <template v-if="report.sold_out"> {{ report.sold_out }} scored dates sold out of something with service time left ({{ report.sold_out_misses }} of them misses): sales there were capped by stock, not demand.</template></p>
             <div v-if="chartAmounts.length" class="min-w-0 rounded-lg border bg-card p-4">
                 <h3 class="font-bold">Forecast vs. actual net sales</h3>
                 <p class="mt-1 text-xs text-muted-foreground">Orange forecast · blue actual · {{ money(chartBottom) }}–{{ money(chartTop) }}</p>
@@ -219,7 +222,8 @@ function trace(name: 'estimate' | 'actual') {
                     <p class="mt-2 text-xs text-muted-foreground">{{ row.payday_distance }} days from payday ·
                         {{ row.weather_source === 'history' ? 'Historical rain frequency' : 'Rain outlook' }}
                         {{ row.rain_chance === null ? '—' : Math.round(row.rain_chance) + '%' }} ·
-                        Observed rain {{ row.observed_rain_mm === null ? '—' : row.observed_rain_mm + ' mm' }}
+                        Observed rain {{ row.observed_rain_mm === null ? '—' : row.observed_rain_mm + ' mm' }}<template v-if="row.sold_out"> ·
+                        <strong class="text-[#ad3b19]">Sold out</strong></template>
                     </p>
                 </article>
             </div>

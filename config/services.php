@@ -34,10 +34,13 @@ return [
         'location' => env('STORE_WEATHER_LOCATION', 'Luisiana, Laguna'),
         'opens_hour' => env('STORE_WEATHER_OPENS_HOUR', 15),
         'closes_hour' => env('STORE_WEATHER_CLOSES_HOUR', 22),
+        // recency (default): the better of two trend forecasts by back-test, a recency-weighted level (v5, recent
+        // service dates count more, half weight after 2-4 weeks, optionally leaving sold-out days out) or the flat
+        // 12-day level (v4), used unless clearly worse than the weekday average.
         // level: recent sales level x weekday pattern, used when its back-test is at least as accurate as the
         // weekday average (it follows a rising or falling trend, so it over-forecasts less).
         // baseline: always the plain weekday average. auto: the tuned model when it clearly beats the average.
-        'forecast_mode' => env('FORECAST_MODE', 'level'),
+        'forecast_mode' => env('FORECAST_MODE', 'recency'),
     ],
 
     'slack' => [

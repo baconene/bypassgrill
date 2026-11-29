@@ -22,6 +22,12 @@ class ProductionDemandModel
     /** Share of the trend in the level forecast; the rest is the plain weekday average, which keeps it steady. */
     public const LEVEL_WEIGHT = 0.7;
 
+    /**
+     * Recency settings the v5 tuner tries: days until a past service date counts half, and whether sold-out days
+     * (an ingredient ran out with service time left, so sales were capped by stock, not demand) are left out.
+     */
+    public const RECENCY_HALF_LIVES = [14, 21, 28];
+
     private const KINDS = [
         'none' => [],
         'peaks' => ['payday_long_weekend', 'long_weekend', 'holiday'],
@@ -68,6 +74,8 @@ class ProductionDemandModel
         $baseErrors = $contextErrors = $levelErrors = [];
         $levelRatios = [];
         $errors = $residuals = array_fill(0, count($candidates), []);
+        $recency = self::recencyCandidates($days);
+        $recencyErrors = $recencyRatios = array_fill(0, count($recency), []);
 
         foreach ($days as $day) {
             $weekday = $day['weekday'];
@@ -80,6 +88,13 @@ class ProductionDemandModel
                 $levelErrors[] = abs($day['net_sales'] - $level);
                 if ($level > 0) {
                     $levelRatios[$weekday][] = $day['net_sales'] / $level;
+                }
+                foreach ($recency as $r => $setting) {
+                    $estimate = $this->recencyEstimate($all, $weekday, $day['date'], $setting['half_life'], $setting['skip_sold_out']) ?? $baseline;
+                    $recencyErrors[$r][] = abs($day['net_sales'] - $estimate);
+                    if ($estimate > 0) {
+                        $recencyRatios[$r][$weekday][] = $day['net_sales'] / $estimate;
+                    }
                 }
                 $contextErrors[] = abs($day['net_sales'] - $this->estimate($sales, $this->weights($past, $day, true)));
                 $uplifts = array_map(fn ($kinds) => $kinds === [] ? [] : $this->uplifts($all, $kinds), self::KINDS);
@@ -109,6 +124,20 @@ class ProductionDemandModel
         $contextMae = $mae($contextErrors);
         $levelMae = $mae($levelErrors);
         $tested = count(array_slice($baseErrors, -28));
+
+        // Best recency setting. Leaving sold-out days out must clearly help: on a near-tie, keeping every day wins.
+        $recencyBest = null;
+        $recencyMae = null;
+        if ($baseErrors !== []) {
+            $scores = array_map($mae, $recencyErrors);
+            $recencyBest = array_keys($scores, min($scores))[0];
+            $keepAll = array_filter($scores, fn ($r) => !$recency[$r]['skip_sold_out'], ARRAY_FILTER_USE_KEY);
+            $keepAllBest = array_keys($keepAll, min($keepAll))[0];
+            if ($keepAll[$keepAllBest] <= $scores[$recencyBest] * (1 + self::TIE_MARGIN)) {
+                $recencyBest = $keepAllBest;
+            }
+            $recencyMae = $scores[$recencyBest];
+        }
 
         $best = null;
         $bestMae = INF;
@@ -143,6 +172,10 @@ class ProductionDemandModel
             'factor_mae' => $best === null ? null : round($bestMae, 2),
             'level_mae' => $levelMae === null ? null : round($levelMae, 2),
             'ranges' => $this->ranges($levelRatios),
+            'recency_mae' => $recencyMae === null ? null : round($recencyMae, 2),
+            'recency' => $recencyBest === null ? null : $recency[$recencyBest],
+            'recency_ranges' => $recencyBest === null ? [] : $this->ranges($recencyRatios[$recencyBest]),
+            'sold_out_days' => count(array_filter($days, fn ($day) => !empty($day['sold_out']))),
             'config' => $best === null ? null : $candidates[$best],
             'bias' => $best === null || !$candidates[$best]['bias'] ? 1.0 : round($this->bias($residuals[$best]), 3),
             'tested_settings' => count($candidates),
@@ -173,6 +206,70 @@ class ProductionDemandModel
         }
 
         return round(self::LEVEL_WEIGHT * $level * $weekdayAverage / $overall + (1 - self::LEVEL_WEIGHT) * $weekdayAverage, 2);
+    }
+
+    /**
+     * Recency settings in order of preference (steadiest and simplest first), so near-ties keep the plainer one.
+     * Leaving sold-out days out is only tried when the history has some.
+     *
+     * @return list<array{half_life: int, skip_sold_out: bool}>
+     */
+    public static function recencyCandidates(array $days): array
+    {
+        $halfLives = array_reverse(self::RECENCY_HALF_LIVES);
+        $skips = array_filter($days, fn ($day) => !empty($day['sold_out'])) === [] ? [false] : [false, true];
+        $candidates = [];
+        foreach ($skips as $skip) {
+            foreach ($halfLives as $halfLife) {
+                $candidates[] = ['half_life' => $halfLife, 'skip_sold_out' => $skip];
+            }
+        }
+
+        return $candidates;
+    }
+
+    /**
+     * Recency-weighted estimate (v5): every past service date, scaled to a weekday-neutral level by its weekday's
+     * usual share of sales, is averaged with weights that halve every $halfLife days back from the target. The
+     * target weekday's share turns that level back into a forecast. Unlike v4 (a flat 12-day window blended 70/30
+     * with the all-history average), the level follows a trend smoothly with no cliff when a day leaves the window.
+     * Sold-out days undercount demand; with $skipSoldOut they are left out of both the level and the shares.
+     * $past must be keyed by date in date order.
+     */
+    public function recencyEstimate(array $past, int $weekday, string $target, int $halfLife, bool $skipSoldOut = false): ?float
+    {
+        if ($skipSoldOut) {
+            $kept = array_filter($past, fn ($day) => empty($day['sold_out']));
+            // Too few clean days: fall back to all of them rather than forecast nothing
+            $past = count($kept) >= 6 ? $kept : $past;
+        }
+        $sales = array_column(array_values($past), 'net_sales');
+        $byWeekday = [];
+        foreach ($past as $day) {
+            $byWeekday[$day['weekday']][] = (float) $day['net_sales'];
+        }
+        if (count($byWeekday[$weekday] ?? []) < 2 || count($sales) < 6) {
+            return null;
+        }
+
+        $overall = array_sum($sales) / count($sales);
+        if ($overall <= 0) {
+            return null;
+        }
+        $share = array_map(fn ($list) => array_sum($list) / count($list) / $overall, $byWeekday);
+
+        $targetDay = self::dayNumber($target);
+        $total = $weights = 0.0;
+        foreach ($past as $date => $day) {
+            if ($share[$day['weekday']] <= 0) {
+                continue;
+            }
+            $weight = 0.5 ** (max(0, $targetDay - self::dayNumber((string) $date)) / $halfLife);
+            $total += $weight * $day['net_sales'] / $share[$day['weekday']];
+            $weights += $weight;
+        }
+
+        return $weights > 0 ? round($total / $weights * $share[$weekday], 2) : null;
     }
 
     /**

@@ -14,6 +14,7 @@ class OperatingInsights
         private StoreWeather $weather,
         private ProductionDemandModel $model,
         private HolidayCalendar $calendar,
+        private StockSignals $stock,
     ) {}
 
     public function forecast(CarbonImmutable $now): array
@@ -35,8 +36,10 @@ class OperatingInsights
         $salesHistory = $this->productionSales($sales);
         $forecast = $this->weather->serviceWeather($serviceDates, $now, forecast: true);
         $weatherHistory = $this->weather->trainingWeather(array_reverse(array_keys($salesHistory)), $now);
-        $training = $this->training($salesHistory, $weatherHistory);
+        $soldOut = $salesHistory === [] ? [] : $this->stock->soldOutDays($this->date(array_key_first($salesHistory)), $today);
+        $training = $this->training($salesHistory, $weatherHistory, $soldOut);
         [$validation, $fit] = $this->tune($training);
+        $economics = $this->stock->economics($today);
         $unitHistory = $items->map(fn ($rows) => (int) $rows->sum('units'))->all();
 
         $result = $month = [];
@@ -60,6 +63,8 @@ class OperatingInsights
 
             // Prep follows the sales forecast: a special-day uplift, or the recent trend against the weekday average
             $scale = ($point['uplift'] ?? 1.0) * ($point['trend'] ?? 1.0);
+            // A sold-out day recorded what stock allowed, so read it as at least a busy day for that product
+            $soldOutUnits = fn (int $productId, array $daily) => $this->uncapSoldOut($productId, $daily, $soldOut);
             $stockWeights = array_intersect_key($weights, $unitHistory);
             $baselineUnits = $this->model->estimate($unitHistory, array_intersect_key($baseline, $unitHistory));
             $units = count($stockWeights) >= 2 ? round($this->model->estimate($unitHistory, $stockWeights) * $scale, 2) : null;
@@ -73,7 +78,7 @@ class OperatingInsights
                     $byDay = $group->mapWithKeys(fn ($line) => [$line[0] => (int) $line[1]->units])->all();
                     $firstSale = min(array_keys($byDay));
                     $productWeights = array_filter($stockWeights, fn ($d) => $d >= $firstSale, ARRAY_FILTER_USE_KEY);
-                    $daily = array_replace(array_fill_keys(array_keys($productWeights), 0), $byDay);
+                    $daily = $soldOutUnits((int) $group->first()[1]->id, array_replace(array_fill_keys(array_keys($productWeights), 0), $byDay));
                     $suggested = (int) ceil($this->model->estimate($daily, $productWeights) * $scale);
                     if ($suggested > 0) {
                         sort($daily);
@@ -82,6 +87,7 @@ class OperatingInsights
                             'name' => $group->first()[1]->name,
                             'suggested' => $suggested,
                             'busy' => max($suggested, (int) ceil($daily[(int) ceil(count($daily) * 0.75) - 1])),
+                            'sold_out_days' => count(array_filter(array_keys($byDay), fn ($d) => in_array((int) $group->first()[1]->id, $soldOut[$d] ?? [], true))),
                         ];
                     }
                 }
@@ -103,12 +109,19 @@ class OperatingInsights
                 'special_day' => $point['special_day'],
                 'holiday' => $point['holiday'],
                 'uplift' => $point['uplift'],
+                'money' => StockSignals::dayMoney($salesEstimate, $economics),
                 'net_sales_samples' => array_values($weekday),
                 'products' => $products,
             ];
         }
 
-        return ['days' => $result, 'month' => $month, 'model' => $validation + [
+        $cover = $this->stock->stockCover($result);
+        foreach ($result as &$day) {
+            $day['stock'] = $cover[$day['date']] ?? ['short' => [], 'cost_to_cover' => 0.0, 'limited' => []];
+        }
+        unset($day);
+
+        return ['days' => $result, 'month' => $month, 'economics' => $economics, 'model' => $validation + [
             'uplifts' => $fit['uplifts'],
             'settings' => $validation['mode'] === 'factors' ? ProductionDemandModel::describe($validation['config']) : null,
             'training_days' => count($training),
@@ -121,6 +134,7 @@ class OperatingInsights
         $sales = $this->sales($now->startOfDay(), $from);
         $history = $this->productionSales($sales);
         $weather = $this->weather->trainingWeather(array_reverse(array_keys($history)), $now);
+        $soldOut = $this->stock->soldOutDays($from, $now->startOfDay());
 
         $transactionDay = 'DATE(transacted_at)';
         $recordedDay = 'DATE(created_at)';
@@ -131,7 +145,7 @@ class OperatingInsights
                 SUM(CASE WHEN amount > 0 THEN 1 ELSE 0 END) as receipts")
             ->groupByRaw("$transactionDay, $availableDay")->orderBy('available_day')->get()->all();
 
-        return ['training' => $this->training($history, $weather), 'sales' => $sales, 'ledger' => $ledger];
+        return ['training' => $this->training($history, $weather, $soldOut), 'sales' => $sales, 'ledger' => $ledger];
     }
 
     public function replayForecast(CarbonImmutable $asOf, array $history): array
@@ -157,12 +171,28 @@ class OperatingInsights
     /** Tunes once per distinct training set: replay dates between weekends share the same sales. */
     private function tune(array $training): array
     {
-        $key = md5(json_encode(array_map(fn ($day) => [$day['net_sales'], $day['rainy'], $day['special'] ?? null], $training)));
+        $key = md5(json_encode(array_map(fn ($day) => [$day['net_sales'], $day['rainy'], $day['special'] ?? null, $day['sold_out'] ?? false], $training)));
         if (!isset($this->tuned[$key])) {
             $validation = $this->model->validate($training);
             // The tuner still runs so its back-test stays visible; it is used only when enabled
-            $mode = config('services.store_weather.forecast_mode', 'level');
-            if ($mode === 'level') {
+            $mode = config('services.store_weather.forecast_mode', 'recency');
+            if ($mode === 'recency') {
+                // The better of the recency-weighted (v5) and flat-window (v4) trend forecasts, kept unless its
+                // back-test is clearly worse than the weekday average, so the method does not flip run to run
+                $recency = $validation['recency_mae'];
+                $level = $validation['level_mae'];
+                $pick = match (true) {
+                    $recency !== null && ($level === null || $recency <= $level) => 'recency',
+                    $level !== null => 'level',
+                    default => 'baseline',
+                };
+                $pickMae = ['recency' => $recency, 'level' => $level, 'baseline' => null][$pick];
+                $wins = $pickMae !== null && $validation['weekday_mae'] !== null && $pickMae <= $validation['weekday_mae'] * 1.03;
+                $validation = ['mode' => $wins ? $pick : 'baseline', 'use_context' => false] + $validation;
+                if ($validation['mode'] === 'recency') {
+                    $validation['ranges'] = $validation['recency_ranges'] ?: $validation['ranges'];
+                }
+            } elseif ($mode === 'level') {
                 // Kept unless its back-test is clearly worse, so the forecast does not flip method run to run
                 $levelWins = $validation['level_mae'] !== null && $validation['level_mae'] <= $validation['weekday_mae'] * 1.03;
                 $validation = ['mode' => $levelWins ? 'level' : 'baseline', 'use_context' => false] + $validation;
@@ -192,7 +222,7 @@ class OperatingInsights
         return $serviceDates;
     }
 
-    private function training(array $salesHistory, array $weatherHistory): array
+    private function training(array $salesHistory, array $weatherHistory, array $soldOut = []): array
     {
         $training = [];
         foreach ($salesHistory as $date => $netSales) {
@@ -205,6 +235,7 @@ class OperatingInsights
                 'condition' => $weatherHistory[$date]['condition'],
                 'rain_mm' => $weatherHistory[$date]['rain_mm'],
                 'rainy_hours' => $weatherHistory[$date]['rainy_hours'],
+                'sold_out' => isset($soldOut[$date]),
             ];
         }
 
@@ -221,7 +252,7 @@ class OperatingInsights
         $special = $this->calendar->specialDay($target);
         $uplift = null;
         $salesEstimate = count($weekday) >= 2
-            ? $this->model->estimate($weekdaySales, in_array($fit['mode'], ['baseline', 'level'], true) ? $baseline : $weights)
+            ? $this->model->estimate($weekdaySales, in_array($fit['mode'], ['baseline', 'level', 'recency'], true) ? $baseline : $weights)
             : null;
         if ($salesEstimate !== null && $fit['mode'] === 'factors') {
             $config = $fit['config'];
@@ -251,6 +282,15 @@ class OperatingInsights
                 $trend = $weekdayAverage > 0 ? round($level / $weekdayAverage, 3) : null;
             }
         }
+        if ($salesEstimate !== null && $fit['mode'] === 'recency' && $fit['recency'] !== null) {
+            $weekdayAverage = $this->model->estimate($weekdaySales, $baseline);
+            $recent = $this->model->recencyEstimate($training, $target->dayOfWeekIso, $target->toDateString(),
+                $fit['recency']['half_life'], $fit['recency']['skip_sold_out']);
+            if ($recent !== null) {
+                $salesEstimate = $recent;
+                $trend = $weekdayAverage > 0 ? round($recent / $weekdayAverage, 3) : null;
+            }
+        }
         $range = $fit['ranges'][$target->dayOfWeekIso] ?? $fit['ranges']['all'] ?? null;
 
         return [
@@ -270,6 +310,26 @@ class OperatingInsights
             'uplift' => $uplift,
             'model' => $fit['mode'],
         ];
+    }
+
+    /**
+     * A product's daily units with its sold-out days lifted to at least its typical busy day (75th percentile of
+     * its other days): the recorded count there is what stock allowed, so it would pull the suggestion down.
+     */
+    private function uncapSoldOut(int $productId, array $daily, array $soldOut): array
+    {
+        $capped = array_filter(array_keys($daily), fn ($date) => in_array($productId, $soldOut[$date] ?? [], true));
+        $clean = array_values(array_diff_key($daily, array_flip($capped)));
+        if ($capped === [] || count($clean) < 2) {
+            return $daily;
+        }
+        sort($clean);
+        $busy = $clean[(int) ceil(count($clean) * 0.75) - 1];
+        foreach ($capped as $date) {
+            $daily[$date] = max($daily[$date], $busy);
+        }
+
+        return $daily;
     }
 
     private function historicalRainChance(array $weekday, CarbonImmutable $target): ?float

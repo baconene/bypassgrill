@@ -17,13 +17,24 @@ type Day = {
     units: number | null; weekday_units: number | null; net_sales: number | null;
     range_low: number | null; range_high: number | null;
     net_sales_samples: { date: string; net_sales: number; condition: 'clear' | 'cloud' | 'rain' | null; rain_mm: number | null; rainy_hours: number | null; near_payday: boolean }[];
-    products: { id: number; name: string; suggested: number; busy: number }[];
+    products: { id: number; name: string; suggested: number; busy: number; sold_out_days: number }[];
+    money: { food_cost: number; gross_profit: number; after_expenses: number | null; below_break_even: boolean } | null;
+    stock: {
+        short: { id: number; name: string; unit: string; on_hand: number; needed: number; short: number; action: 'buy' | 'make'; cost: number }[];
+        cost_to_cover: number;
+        limited: { id: number; name: string | null; suggested: number; can_make: number }[];
+    };
+};
+type Economics = {
+    days: number; service_days: number; food_cost_pct: number | null; food_cost_source: 'cogs_ledger' | 'purchases' | null;
+    expenses_per_service_day: number | null; break_even: number | null;
 };
 
 type SpecialDay = 'payday_long_weekend' | 'long_weekend' | 'holiday' | 'near_payday';
 type Model = {
     training_days: number; weather_days: number; test_days: number; weekday_mae: number | null; context_mae: number | null;
-    factor_mae: number | null; level_mae: number | null; use_context: boolean; mode: 'baseline' | 'context' | 'factors' | 'level'; bias: number;
+    factor_mae: number | null; level_mae: number | null; recency_mae: number | null; use_context: boolean; mode: 'baseline' | 'context' | 'factors' | 'level' | 'recency'; bias: number;
+    recency: { half_life: number; skip_sold_out: boolean } | null; sold_out_days: number;
     settings: string | null; tested_settings: number; forced_baseline?: boolean;
 };
 const specialLabel: Record<SpecialDay, string> = {
@@ -35,13 +46,16 @@ const modelLabel = {
     context: 'Weather and payday matching are active.',
     factors: 'Tuned forecast is active.',
     level: 'Following the recent trend: your last 12 service dates set the level and each weekday keeps its usual share, blended with the weekday average.',
+    recency: 'Following the recent trend: every past service date counts, recent ones more, and each weekday keeps its usual share.',
 };
+const qty = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
 type Month = InstanceType<typeof MonthlyForecastChart>['$props']['days'];
 type Accuracy = InstanceType<typeof ForecastAccuracy>['$props']['accuracy'];
 const days = ref<Day[]>([]);
 const month = ref<Month>([]);
 const accuracy = ref<Accuracy>();
 const model = ref<Model>();
+const economics = ref<Economics>();
 const selected = ref(0);
 const day = computed(() => days.value[selected.value]);
 const sum = (values: (number | null)[]) => values.every((value) => value !== null) ? (values as number[]).reduce((a, b) => a + b, 0) : null;
@@ -64,9 +78,10 @@ function plan(day: Day) {
 async function load() {
     state.value = 'loading';
     try {
-        const { data } = await api.get<{ days: Day[]; model: Model; month: Month; accuracy: Accuracy }>('/api/v1/reports/production-forecast', { signal: scope.signal, timeout: 26000 });
+        const { data } = await api.get<{ days: Day[]; model: Model; month: Month; accuracy: Accuracy; economics?: Economics }>('/api/v1/reports/production-forecast', { signal: scope.signal, timeout: 26000 });
         days.value = data.days;
         model.value = data.model;
+        economics.value = data.economics;
         month.value = data.month ?? [];
         accuracy.value = data.accuracy;
         state.value = 'ready';
@@ -141,11 +156,13 @@ onUnmounted(() => scope.abort());
                     <p v-if="model.forced_baseline">Using the weekday average: on your sales it has been the most accurate so far. The tuned model keeps running in the background for comparison.</p>
                     <template v-else>
                         <p>{{ modelLabel[model.mode ?? (model.use_context ? 'context' : 'baseline')] }}
-                            <template v-if="model.mode === 'factors' && model.settings"> {{ model.settings }}</template></p>
+                            <template v-if="model.mode === 'factors' && model.settings"> {{ model.settings }}</template>
+                            <template v-if="model.mode === 'recency' && model.recency"> A date counts half after {{ Math.round(model.recency.half_life / 7) }} weeks<template v-if="model.recency.skip_sold_out">; days that sold out are left out, since stock, not customers, capped them</template>.</template></p>
+                        <p v-if="model.sold_out_days">{{ model.sold_out_days }} past service dates sold out of something with service time left.</p>
                         <p v-if="model.tested_settings">Tuned on your sales: {{ model.tested_settings }} settings tested; a setting is used only if it beats the weekday average by at least 3%.</p>
                     </template>
                     <p v-if="model.test_days && model.weekday_mae !== null && model.context_mae !== null">
-                        Average backtest error over {{ model.test_days }} dates · Weekday {{ pesos.format(model.weekday_mae) }}<template v-if="model.level_mae !== null"> · Recent trend {{ pesos.format(model.level_mae) }}</template> · Weather + payday {{ pesos.format(model.context_mae) }}<template v-if="model.factor_mae !== null"> · Best tuned setting {{ pesos.format(model.factor_mae) }}</template>
+                        Average backtest error over {{ model.test_days }} dates · Weekday {{ pesos.format(model.weekday_mae) }}<template v-if="model.recency_mae != null"> · Recent trend (weighted) {{ pesos.format(model.recency_mae) }}</template><template v-if="model.level_mae !== null"> · Recent trend (12 dates) {{ pesos.format(model.level_mae) }}</template> · Weather + payday {{ pesos.format(model.context_mae) }}<template v-if="model.factor_mae !== null"> · Best tuned setting {{ pesos.format(model.factor_mae) }}</template>
                     </p>
                     <p v-if="model.weather_days < model.training_days">Historical weather is loaded in batches. Dates with missing weather still count toward the sales forecast.</p>
                 </div>
@@ -154,6 +171,40 @@ onUnmounted(() => scope.abort());
 
             <ForecastHistoryChart :key="day.date" :samples="day.net_sales_samples" />
 
+            <section v-if="day.money && economics" class="rounded-lg border border-[#ded7cb] bg-[#fffcf6] p-4">
+                <h2 class="text-lg font-bold">Money</h2>
+                <p class="mt-1 text-sm text-[#68665f]">From the last {{ economics.days }} days: food cost {{ economics.food_cost_pct }}% of sales<template v-if="economics.food_cost_source === 'purchases'"> (from stock purchases until the cost ledger has entries)</template><template v-if="economics.expenses_per_service_day !== null">, operating expenses and payroll {{ pesos.format(economics.expenses_per_service_day) }} per service date</template>.</p>
+                <dl class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div class="rounded-md bg-[#f6f2e9] p-3"><dt class="text-sm">Expected food cost</dt><dd class="text-lg font-bold">{{ pesos.format(day.money.food_cost) }}</dd></div>
+                    <div class="rounded-md bg-[#f6f2e9] p-3"><dt class="text-sm">Gross profit</dt><dd class="text-lg font-bold">{{ pesos.format(day.money.gross_profit) }}</dd></div>
+                    <div class="rounded-md bg-[#f6f2e9] p-3"><dt class="text-sm">After expenses</dt><dd class="text-lg font-bold" :class="{ 'text-[#ad3b19]': (day.money.after_expenses ?? 0) < 0 }">{{ day.money.after_expenses === null ? '—' : pesos.format(day.money.after_expenses) }}</dd></div>
+                    <div class="rounded-md bg-[#f6f2e9] p-3"><dt class="text-sm">Break-even sales</dt><dd class="text-lg font-bold">{{ economics.break_even === null ? '—' : pesos.format(economics.break_even) }}</dd></div>
+                </dl>
+                <p v-if="day.money.below_break_even" class="mt-3 rounded-md border border-[#e4c4ab] bg-[#f2e5d8] p-3 text-sm">
+                    The estimate is below break-even. Keep prep at the target rather than the busy-day level, and check staffing and spending for this date.</p>
+            </section>
+
+            <section class="rounded-lg border border-[#ded7cb] bg-[#fffcf6] p-4">
+                <h2 class="text-lg font-bold">Stock check</h2>
+                <p class="mt-1 text-sm text-[#68665f]">Today’s stock against the suggested prep, counting earlier service dates first and no restocks in between.</p>
+                <p v-if="day.stock.limited.length" class="mt-3 rounded-md border border-[#e4c4ab] bg-[#f2e5d8] p-3 text-sm">
+                    <strong>Stock limits sales:</strong>
+                    <template v-for="(item, i) in day.stock.limited" :key="item.id">{{ i ? ', ' : ' ' }}{{ item.name }} (can make {{ item.can_make }} of {{ item.suggested }})</template>.</p>
+                <table v-if="day.stock.short.length" class="mt-3 w-full text-left text-sm">
+                    <thead class="text-[#68665f]"><tr class="border-b border-[#ded7cb]"><th class="py-2">Item</th><th class="px-2">To do</th><th class="px-2 text-right">Short</th><th class="text-right">Cost</th></tr></thead>
+                    <tbody>
+                        <tr v-for="item in day.stock.short" :key="item.id" class="border-b border-[#ded7cb] last:border-0">
+                            <th scope="row" class="py-2 text-left font-medium">{{ item.name }} <span class="block text-xs font-normal text-[#68665f]">Have {{ qty(item.on_hand) }}, need {{ qty(item.needed) }} {{ item.unit }}</span></th>
+                            <td class="px-2 capitalize">{{ item.action }}</td>
+                            <td class="px-2 text-right font-bold tabular-nums">{{ qty(item.short) }} {{ item.unit }}</td>
+                            <td class="text-right tabular-nums">{{ pesos.format(item.cost) }}</td>
+                        </tr>
+                    </tbody>
+                    <tfoot><tr><th scope="row" colspan="3" class="pt-2 text-left">Cost to cover</th><td class="pt-2 text-right font-bold tabular-nums">{{ pesos.format(day.stock.cost_to_cover) }}</td></tr></tfoot>
+                </table>
+                <p v-else-if="day.products.length" class="mt-3 text-sm text-[#68665f]">Tracked stock covers the suggested prep through this date.</p>
+            </section>
+
             <section class="rounded-lg border border-[#ded7cb] bg-[#fffcf6] p-4">
                 <h2 class="text-lg font-bold">Suggested stock by product</h2>
                 <p class="mt-1 text-sm text-[#68665f]">Compare these demand targets with ready-to-sell stock before producing. Busy-day units use the 75th percentile of comparable sales.</p>
@@ -161,7 +212,7 @@ onUnmounted(() => scope.abort());
                     <thead class="text-[#68665f]"><tr class="border-b border-[#ded7cb]"><th class="py-2">Product</th><th class="px-2 text-right">Target</th><th class="text-right">Busy day</th></tr></thead>
                     <tbody>
                         <tr v-for="product in day.products" :key="product.id" class="border-b border-[#ded7cb] last:border-0">
-                            <th scope="row" class="py-2 text-left font-medium">{{ product.name }}</th><td class="px-2 text-right font-bold tabular-nums">{{ product.suggested }}</td><td class="text-right tabular-nums">{{ product.busy }}</td>
+                            <th scope="row" class="py-2 text-left font-medium">{{ product.name }}<span v-if="product.sold_out_days" class="block text-xs font-normal text-[#ad3b19]">Sold out on {{ product.sold_out_days }} past {{ product.sold_out_days === 1 ? 'date' : 'dates' }}; those dates count as busy days</span></th><td class="px-2 text-right font-bold tabular-nums">{{ product.suggested }}</td><td class="text-right tabular-nums">{{ product.busy }}</td>
                         </tr>
                     </tbody>
                 </table>

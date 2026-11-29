@@ -11,7 +11,7 @@ class ForecastSnapshots
     public const REPLAY_START = '2026-06-01';
     public const REPLAY_END = '2026-11-28';
 
-    public function __construct(private OperatingInsights $insights, private StoreWeather $weather) {}
+    public function __construct(private OperatingInsights $insights, private StoreWeather $weather, private StockSignals $stock) {}
 
     public function capture(CarbonImmutable $now): array
     {
@@ -66,12 +66,13 @@ class ForecastSnapshots
                     $row += $this->score($actual, $row['estimated_net_sales'], $row['weekday_baseline'], self::TOLERANCE, $now) + [
                         'observed_rain_mm' => $observed['rain_mm'] ?? null,
                         'observed_condition' => $observed['condition'] ?? null,
+                        'sold_out' => $actual === null ? null : (bool) ($observed['sold_out'] ?? false),
                     ];
                 }
                 // Keep equal columns in each multirow insert, including future targets.
                 $rows[] = $row + [
                     'actual_net_sales' => null, 'sales_error' => null, 'baseline_error' => null,
-                    'observed_rain_mm' => null, 'observed_condition' => null, 'result' => 'pending', 'evaluated_at' => null,
+                    'observed_rain_mm' => null, 'observed_condition' => null, 'sold_out' => null, 'result' => 'pending', 'evaluated_at' => null,
                 ];
             }
         }
@@ -103,6 +104,7 @@ class ForecastSnapshots
             'weekday_baseline' => $day['weekday_baseline'],
             'model_version' => match ($forecast['model']['mode'] ?? 'context') {
                 'factors' => 'weekday-tuned-v3',
+                'recency' => 'weekday-recency-v5',
                 'level' => 'weekday-level-v4',
                 'baseline' => 'weekday-baseline-v1',
                 default => 'weekday-context-v1',
@@ -160,14 +162,15 @@ class ForecastSnapshots
         $calendar = app(HolidayCalendar::class);
         yield ['service_date', 'weekday', 'special_day', 'holiday', 'forecast_as_of', 'forecast', 'range_low', 'range_high', 'actual',
             'actual_minus_forecast', 'weekday_average', 'weekday_average_error', 'result', 'days_from_payday',
-            'rain_chance_pct', 'observed_rain_mm', 'observed_condition', 'training_days', 'model'];
+            'rain_chance_pct', 'observed_rain_mm', 'observed_condition', 'sold_out', 'training_days', 'model'];
         foreach ($this->predictionQuery($type, $asOf)->orderBy('snapshots.service_date')->orderBy('snapshots.forecast_as_of')->cursor() as $row) {
             $date = CarbonImmutable::parse($row->service_date, StoreWeather::TIMEZONE);
             yield [
                 $row->service_date, $date->englishDayOfWeek, $row->special_day ?? '', $calendar->holiday($date) ?? '',
                 $row->forecast_as_of, $row->estimated_net_sales, $row->range_low, $row->range_high, $row->actual_net_sales, $row->sales_error,
                 $row->weekday_baseline, $row->baseline_error, $row->result, $row->payday_distance,
-                $row->rain_chance, $row->observed_rain_mm, $row->observed_condition, $row->sample_days, $row->model_version,
+                $row->rain_chance, $row->observed_rain_mm, $row->observed_condition,
+                $row->sold_out === null ? '' : ((bool) $row->sold_out ? 'yes' : 'no'), $row->sample_days, $row->model_version,
             ];
         }
     }
@@ -183,7 +186,9 @@ class ForecastSnapshots
             SUM(CASE WHEN result IN ('hit', 'miss') AND actual_net_sales BETWEEN range_low AND range_high THEN 1 ELSE 0 END) as in_range,
             AVG(ABS(sales_error)) as mean_error,
             AVG(sales_error) as mean_bias,
-            AVG(CASE WHEN sales_error IS NOT NULL THEN ABS(baseline_error) END) as baseline_mean_error
+            AVG(CASE WHEN sales_error IS NOT NULL THEN ABS(baseline_error) END) as baseline_mean_error,
+            SUM(CASE WHEN result IN ('hit', 'miss') AND sold_out = 1 THEN 1 ELSE 0 END) as sold_out,
+            SUM(CASE WHEN result = 'miss' AND sold_out = 1 THEN 1 ELSE 0 END) as sold_out_misses
         ")->first();
         $runs = DB::table('production_forecast_snapshots')->where('run_type', $type);
         $results = $query->orderBy('snapshots.service_date', $asOf === null ? 'desc' : 'asc')->paginate(15)
@@ -200,6 +205,9 @@ class ForecastSnapshots
             // Positive: sales usually came in above the forecast (it runs low)
             'mean_bias' => $stats->mean_bias === null ? null : round((float) $stats->mean_bias, 2),
             'baseline_mean_error' => $stats->baseline_mean_error === null ? null : round((float) $stats->baseline_mean_error, 2),
+            // Scored days on which a product sold out with service time left: sales there were capped by stock
+            'sold_out' => (int) $stats->sold_out,
+            'sold_out_misses' => (int) $stats->sold_out_misses,
             'first_run' => (clone $runs)->min('forecast_as_of'),
             'last_run' => (clone $runs)->max('forecast_as_of'),
             'run_days' => (clone $runs)->distinct()->count('forecast_as_of'),
@@ -228,6 +236,7 @@ class ForecastSnapshots
             'weather_source' => $row->weather_source,
             'rain_chance' => $row->rain_chance === null ? null : (float) $row->rain_chance,
             'observed_rain_mm' => $row->observed_rain_mm === null ? null : (float) $row->observed_rain_mm,
+            'sold_out' => isset($row->sold_out) ? (bool) $row->sold_out : null,
         ];
     }
 
@@ -269,8 +278,9 @@ class ForecastSnapshots
             ->selectRaw('DATE(transacted_at) as day, SUM(amount) as net, SUM(CASE WHEN amount > 0 THEN 1 ELSE 0 END) as receipts')
             ->groupByRaw('DATE(transacted_at)')->get()->keyBy('day');
         $weather = $this->weather->serviceWeather(array_reverse($dates), $now, fetchLimit: 3);
+        $soldOut = $this->stock->soldOutDays(CarbonImmutable::parse($dates[0], StoreWeather::TIMEZONE), $now->startOfDay());
         $count = 0;
-        $pending->chunkById(400, function ($rows) use (&$count, $sales, $weather, $now) {
+        $pending->chunkById(400, function ($rows) use (&$count, $sales, $weather, $soldOut, $now) {
             foreach ($rows as $row) {
                 $day = $sales->get($row->service_date);
                 $actual = ($day->receipts ?? 0) > 0 ? (float) $day->net : null;
@@ -279,6 +289,7 @@ class ForecastSnapshots
                 ) + [
                     'observed_rain_mm' => $weather[$row->service_date]['rain_mm'] ?? $row->observed_rain_mm,
                     'observed_condition' => $weather[$row->service_date]['condition'] ?? $row->observed_condition,
+                    'sold_out' => $actual === null ? null : isset($soldOut[$row->service_date]),
                 ]);
                 $count++;
             }
