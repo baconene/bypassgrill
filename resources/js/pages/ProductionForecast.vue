@@ -18,6 +18,7 @@ type Day = {
     range_low: number | null; range_high: number | null;
     net_sales_samples: { date: string; net_sales: number; condition: 'clear' | 'cloud' | 'rain' | null; rain_mm: number | null; rainy_hours: number | null; near_payday: boolean }[];
     products: { id: number; name: string; suggested: number; busy: number; sold_out_days: number }[];
+    forecast_rainy_hours: number | null; rain_factor: number | null;
     money: { food_cost: number; gross_profit: number; after_expenses: number | null; below_break_even: boolean } | null;
     stock: {
         short: { id: number; name: string; unit: string; on_hand: number; needed: number; short: number; action: 'buy' | 'make'; cost: number }[];
@@ -35,6 +36,7 @@ type Model = {
     training_days: number; weather_days: number; test_days: number; weekday_mae: number | null; context_mae: number | null;
     factor_mae: number | null; level_mae: number | null; recency_mae: number | null; use_context: boolean; mode: 'baseline' | 'context' | 'factors' | 'level' | 'recency'; bias: number;
     recency: { half_life: number; skip_sold_out: boolean } | null; sold_out_days: number;
+    rain?: { factor: number; days: number };
     settings: string | null; tested_settings: number; forced_baseline?: boolean;
 };
 const specialLabel: Record<SpecialDay, string> = {
@@ -137,6 +139,11 @@ onUnmounted(() => scope.abort());
                     <template v-else-if="day.uplift !== null && day.uplift < 1"> Past days like this sold about {{ pct(day.uplift) }} less, so sales and prep below are lowered to match.</template>
                     <template v-else> Not enough past days like this yet to adjust the estimate. Watch for a busier shift.</template>
                 </p>
+                <p v-if="day.rain_factor !== null" class="rounded-md border border-[#b9cbd8] bg-[#e8eff4] p-3 text-sm">
+                    <strong>Rain expected all evening</strong> ({{ day.forecast_rainy_hours }} service hours with a likely chance of rain).
+                    Past nights like this sold about {{ pct(day.rain_factor) }}, so sales and prep below are lowered to match. Check the sky before prepping the last batch.</p>
+                <p v-else-if="day.forecast_rainy_hours !== null && day.forecast_rainy_hours >= 3" class="text-sm text-[#68665f]">
+                    Rain likely for {{ day.forecast_rainy_hours }} service hours. A few rainy hours have not lowered sales before; rain through the whole evening has.</p>
                 <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div class="rounded-md bg-[#f6f2e9] p-3"><dt class="text-sm">Estimated units</dt><dd class="text-lg font-bold">{{ day.units === null ? '—' : Math.ceil(day.units) }}</dd></div>
                     <div class="rounded-md bg-[#f6f2e9] p-3"><dt class="text-sm">Estimated paid orders</dt><dd class="text-lg font-bold">{{ day.orders === null ? '—' : Math.round(day.orders) }} <span v-if="day.typical_orders !== null" class="block text-xs font-normal">Typical: {{ Math.round(day.typical_orders) }}</span></dd></div>
@@ -158,6 +165,7 @@ onUnmounted(() => scope.abort());
                         <p>{{ modelLabel[model.mode ?? (model.use_context ? 'context' : 'baseline')] }}
                             <template v-if="model.mode === 'factors' && model.settings"> {{ model.settings }}</template>
                             <template v-if="model.mode === 'recency' && model.recency"> A date counts half after {{ Math.round(model.recency.half_life / 7) }} weeks<template v-if="model.recency.skip_sold_out">; days that sold out are left out, since stock, not customers, capped them</template>.</template></p>
+                        <p v-if="model.rain && model.rain.days">Rain through the service hours ({{ model.rain.days }} past nights) has meant sales about {{ pct(model.rain.factor) }} against the forecast; applied when the hourly forecast expects it.</p>
                         <p v-if="model.sold_out_days">{{ model.sold_out_days }} past service dates sold out of something with service time left.</p>
                         <p v-if="model.tested_settings">Tuned on your sales: {{ model.tested_settings }} settings tested; a setting is used only if it beats the weekday average by at least 3%.</p>
                     </template>

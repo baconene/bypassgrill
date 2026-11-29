@@ -15,6 +15,8 @@ class OperatingInsights
         private ProductionDemandModel $model,
         private HolidayCalendar $calendar,
         private StockSignals $stock,
+        private HrisStaffing $staffing,
+        private ServiceDayNotes $notes,
     ) {}
 
     public function forecast(CarbonImmutable $now): array
@@ -37,7 +39,7 @@ class OperatingInsights
         $forecast = $this->weather->serviceWeather($serviceDates, $now, forecast: true);
         $weatherHistory = $this->weather->trainingWeather(array_reverse(array_keys($salesHistory)), $now);
         $soldOut = $salesHistory === [] ? [] : $this->stock->soldOutDays($this->date(array_key_first($salesHistory)), $today);
-        $training = $this->training($salesHistory, $weatherHistory, $soldOut);
+        $training = $this->usual($this->training($salesHistory, $weatherHistory, $soldOut));
         [$validation, $fit] = $this->tune($training);
         $economics = $this->stock->economics($today);
         $unitHistory = $items->map(fn ($rows) => (int) $rows->sum('units'))->all();
@@ -62,7 +64,7 @@ class OperatingInsights
             }
 
             // Prep follows the sales forecast: a special-day uplift, or the recent trend against the weekday average
-            $scale = ($point['uplift'] ?? 1.0) * ($point['trend'] ?? 1.0);
+            $scale = ($point['uplift'] ?? 1.0) * ($point['trend'] ?? 1.0) * ($point['rain_factor'] ?? 1.0);
             // A sold-out day recorded what stock allowed, so read it as at least a busy day for that product
             $soldOutUnits = fn (int $productId, array $daily) => $this->uncapSoldOut($productId, $daily, $soldOut);
             $stockWeights = array_intersect_key($weights, $unitHistory);
@@ -109,6 +111,8 @@ class OperatingInsights
                 'special_day' => $point['special_day'],
                 'holiday' => $point['holiday'],
                 'uplift' => $point['uplift'],
+                'forecast_rainy_hours' => $point['forecast_rainy_hours'],
+                'rain_factor' => $point['rain_factor'],
                 'money' => StockSignals::dayMoney($salesEstimate, $economics),
                 'net_sales_samples' => array_values($weekday),
                 'products' => $products,
@@ -150,7 +154,7 @@ class OperatingInsights
 
     public function replayForecast(CarbonImmutable $asOf, array $history): array
     {
-        $training = array_filter($history, fn ($row) => $row['date'] < $asOf->toDateString());
+        $training = $this->usual(array_filter($history, fn ($row) => $row['date'] < $asOf->toDateString()));
         [$validation, $fit] = $this->tune($training);
         $month = [];
         foreach ($this->forecastDates($asOf) as $date) {
@@ -171,7 +175,7 @@ class OperatingInsights
     /** Tunes once per distinct training set: replay dates between weekends share the same sales. */
     private function tune(array $training): array
     {
-        $key = md5(json_encode(array_map(fn ($day) => [$day['net_sales'], $day['rainy'], $day['special'] ?? null, $day['sold_out'] ?? false], $training)));
+        $key = md5(json_encode(array_map(fn ($day) => [$day['net_sales'], $day['rainy'], $day['rainy_hours'] ?? null, $day['special'] ?? null, $day['sold_out'] ?? false], $training)));
         if (!isset($this->tuned[$key])) {
             $validation = $this->model->validate($training);
             // The tuner still runs so its back-test stays visible; it is used only when enabled
@@ -199,6 +203,8 @@ class OperatingInsights
             } elseif ($mode !== 'auto') {
                 $validation = ['mode' => 'baseline', 'use_context' => false, 'forced_baseline' => true] + $validation;
             }
+            // How rain-all-evening nights sell against the forecast; applied only with a live hourly forecast
+            $validation['rain'] = $this->model->rainFactor($training, $validation['recency']['half_life'] ?? 21);
             $kinds = $validation['config'] === null ? [] : ProductionDemandModel::kinds($validation['config']['kinds']);
             $this->tuned[$key] = [$validation, $validation + [
                 'uplifts' => $kinds === [] ? [] : $this->model->uplifts($training, $kinds),
@@ -236,6 +242,7 @@ class OperatingInsights
                 'rain_mm' => $weatherHistory[$date]['rain_mm'],
                 'rainy_hours' => $weatherHistory[$date]['rainy_hours'],
                 'sold_out' => isset($soldOut[$date]),
+                'unusual' => in_array($date, $this->unusualDates ??= $this->notes->unusualDates(), true),
             ];
         }
 
@@ -291,6 +298,15 @@ class OperatingInsights
                 $trend = $weekdayAverage > 0 ? round($recent / $weekdayAverage, 3) : null;
             }
         }
+        // Rain expected through the service hours: lower the estimate by what such nights have sold, once there
+        // are enough of them. Only with a live hourly forecast; replays never see the weather ahead of time.
+        $forecastRainyHours = $hasLiveWeather ? ($weather['rainy_hours'] ?? null) : null;
+        $rainFactor = null;
+        if ($salesEstimate !== null && $forecastRainyHours !== null && $forecastRainyHours >= ProductionDemandModel::WET_HOURS
+            && ($fit['rain']['days'] ?? 0) >= 3 && $fit['rain']['factor'] < 1) {
+            $rainFactor = $fit['rain']['factor'];
+            $salesEstimate = round($salesEstimate * $rainFactor, 2);
+        }
         $range = $fit['ranges'][$target->dayOfWeekIso] ?? $fit['ranges']['all'] ?? null;
 
         return [
@@ -308,8 +324,19 @@ class OperatingInsights
             'special_day' => $special,
             'holiday' => $this->calendar->holiday($target),
             'uplift' => $uplift,
+            'forecast_rainy_hours' => $forecastRainyHours,
+            'rain_factor' => $rainFactor,
             'model' => $fit['mode'],
         ];
+    }
+
+    /** Dates an end-of-shift note marked unusual (closed early, short-staffed…), loaded once per request */
+    private ?array $unusualDates = null;
+
+    /** Training without the nights a note marked unusual: they say more about that night than about demand. */
+    private function usual(array $training): array
+    {
+        return array_filter($training, fn ($day) => empty($day['unusual']));
     }
 
     /**
@@ -377,8 +404,8 @@ class OperatingInsights
         $prior = array_values(array_filter(array_keys($sameWeekday), fn ($d) => $d < $selected));
         rsort($prior);
         $weather = $this->weather->serviceWeather(array_values(array_unique([$selected, $lastWeek, ...array_slice($prior, 0, 6)])), $now);
-        $staffing = DB::table('service_day_staffing')->whereIn('service_date', array_keys($weather))
-            ->get(['service_date', 'headcount', 'staff_hours'])->keyBy('service_date');
+        // Crew from the HRIS (pay-period estimate) unless a figure was entered for the date
+        $staffing = collect($this->staffing->forDates(array_keys($weather)))->map(fn ($row) => (object) $row);
         $payday = $this->payday($date);
         $rainy = $weather[$selected]['rainy'];
         $payPeers = array_values(array_filter($prior, fn ($d) => WeekdaySalesRank::nearPayday($this->date($d)) === WeekdaySalesRank::nearPayday($date)));
@@ -403,7 +430,7 @@ class OperatingInsights
                 'date' => $lastWeek, 'net_sales' => $previous['net'] ?? null,
                 'change_pct' => $hasReceipts ? $this->change($net, $previous['net'] ?? null) : null,
                 'payday' => $this->payday($this->date($lastWeek)), 'weather' => $weather[$lastWeek],
-                'headcount' => $staffing->has($lastWeek) ? (int) $staffing[$lastWeek]->headcount : null,
+                'headcount' => $staffing->has($lastWeek) ? (float) $staffing[$lastWeek]->headcount : null,
                 'staff_hours' => $staffing->has($lastWeek) ? (float) $staffing[$lastWeek]->staff_hours : null,
             ],
             'weekday_rank' => $rank,
@@ -417,7 +444,7 @@ class OperatingInsights
             'different_payday_status' => $this->summarize($differentPayday, $sales),
             'different_weather_same_payday' => $this->summarize($differentWeather, $sales),
             'staffing' => [
-                'headcount' => $staff ? (int) $staff->headcount : null,
+                'headcount' => $staff ? (float) $staff->headcount : null,
                 'staff_hours' => $staff ? (float) $staff->staff_hours : null,
                 'net_per_hour' => $staff && $hasReceipts ? round($net / (float) $staff->staff_hours, 2) : null,
                 'matched_days' => count($staffCompare),
@@ -426,7 +453,7 @@ class OperatingInsights
                     fn ($d) => $staffing[$d]->headcount < $staff->headcount)) : [], $sales),
                 'more_staff' => $this->summarize($staff ? array_values(array_filter($staffPeers,
                     fn ($d) => $staffing[$d]->headcount > $staff->headcount)) : [], $sales),
-                'typical_headcount' => count($staffPeers) >= 2 ? $this->median(array_map(fn ($d) => (int) $staffing[$d]->headcount, $staffPeers)) : null,
+                'typical_headcount' => count($staffPeers) >= 2 ? $this->median(array_map(fn ($d) => (float) $staffing[$d]->headcount, $staffPeers)) : null,
                 'typical_staff_hours' => count($staffPeers) >= 2 ? $this->median(array_map(fn ($d) => (float) $staffing[$d]->staff_hours, $staffPeers)) : null,
             ],
         ];

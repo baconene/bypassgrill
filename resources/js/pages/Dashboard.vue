@@ -70,6 +70,12 @@ interface ChecklistStep {
     /** Offered only when nothing recorded proves the step. */
     manual: boolean;
     marked: boolean;
+    note?: { tags: string[]; note: string | null } | null;
+}
+interface NoteOption {
+    key: string;
+    label: string;
+    leaves_out: boolean;
 }
 interface ShiftChecklist {
     business_date: string;
@@ -77,6 +83,7 @@ interface ShiftChecklist {
     done: number;
     total: number;
     next: string | null;
+    note_options?: NoteOption[];
 }
 const props = defineProps<{
     stats: Record<string, number>;
@@ -109,12 +116,55 @@ const beforeSteps = computed(
 const afterSteps = computed(
     () => checklist.value?.steps.filter((s) => s.phase === 'after') ?? [],
 );
+// End-of-shift note: what made tonight unusual. Odd nights are left out of the forecast's training.
+const noteTags = ref<string[]>([]);
+const noteText = ref('');
+const noteSaving = ref(false);
+const loadNote = () => {
+    const note = checklist.value?.steps.find((s) => s.key === 'day_note')?.note;
+    noteTags.value = note ? [...note.tags] : [];
+    noteText.value = note?.note ?? '';
+};
+const toggleNoteTag = (key: string) => {
+    if (noteTags.value.includes(key)) {
+        noteTags.value = noteTags.value.filter((tag) => tag !== key);
+    } else if (key === 'nothing_unusual') {
+        noteTags.value = [key];
+    } else {
+        noteTags.value = [...noteTags.value.filter((tag) => tag !== 'nothing_unusual'), key];
+    }
+};
+const saveNote = async () => {
+    if (!checklist.value || !noteTags.value.length) {
+        return;
+    }
+
+    noteSaving.value = true;
+
+    try {
+        await api.post('/api/v1/service-day-notes', {
+            date: checklist.value.business_date,
+            tags: noteTags.value,
+            note: noteText.value.trim() || null,
+        });
+        const { data } = await api.get('/api/v1/shift-checklist');
+        checklist.value = data;
+        loadNote();
+        toast.success('Night noted.');
+    } catch {
+        toast.error('Could not save the note.');
+    } finally {
+        noteSaving.value = false;
+    }
+};
 const openChecklist = async () => {
     checklistOpen.value = true;
+    loadNote();
 
     try {
         const { data } = await api.get('/api/v1/shift-checklist');
         checklist.value = data;
+        loadNote();
     } catch {
         // Keep the figures the page was rendered with.
     }
@@ -886,9 +936,44 @@ list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
                                         <small class="checklist-detail">{{
                                             step.detail
                                         }}</small>
+                                        <form
+                                            v-if="step.key === 'day_note' && checklist.note_options"
+                                            class="note-form"
+                                            @submit.prevent="saveNote"
+                                        >
+                                            <div class="note-tags" role="group" aria-label="What happened tonight">
+                                                <button
+                                                    v-for="option in checklist.note_options"
+                                                    :key="option.key"
+                                                    type="button"
+                                                    class="note-tag"
+                                                    :aria-pressed="noteTags.includes(option.key)"
+                                                    @click="toggleNoteTag(option.key)"
+                                                >
+                                                    {{ option.label }}
+                                                </button>
+                                            </div>
+                                            <label class="note-label">
+                                                Details (optional)
+                                                <input
+                                                    v-model="noteText"
+                                                    type="text"
+                                                    maxlength="500"
+                                                    placeholder="e.g. power out 7–8 pm"
+                                                />
+                                            </label>
+                                            <button
+                                                type="submit"
+                                                class="checklist-tick"
+                                                :disabled="noteSaving || !noteTags.length"
+                                            >
+                                                {{ noteSaving ? 'Saving…' : step.done ? 'Update note' : 'Save note' }}
+                                            </button>
+                                        </form>
                                     </div>
                                     <div class="checklist-actions">
                                         <Link
+                                            v-if="step.key !== 'day_note'"
                                             :href="step.href"
                                             class="text-link"
                                             @click="checklistOpen = false"
@@ -1666,6 +1751,51 @@ td small {
 }
 .checklist-tick:disabled {
     opacity: 0.5;
+}
+.note-form {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+}
+.note-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.note-tag {
+    min-height: 32px;
+    border: 1px solid #d4cdbf;
+    border-radius: 999px;
+    padding: 4px 10px;
+    background: #fffcf6;
+    font-size: 11px;
+    font-weight: 600;
+    color: #24231e;
+}
+.note-tag[aria-pressed='true'] {
+    border-color: #ad3b19;
+    background: #f2e5d8;
+    color: #ad3b19;
+}
+.note-label {
+    display: grid;
+    gap: 4px;
+    font-size: 11px;
+    color: #777268;
+}
+.note-label input {
+    min-height: 36px;
+    border: 1px solid #d4cdbf;
+    border-radius: 6px;
+    padding: 6px 8px;
+    background: #fff;
+    font-size: 13px;
+    color: #24231e;
+}
+.note-form .checklist-tick {
+    justify-self: start;
+    min-height: 32px;
+    font-size: 11px;
 }
 .checklist-note {
     margin-top: 16px;

@@ -56,7 +56,7 @@ class ServiceDayFeaturesTest extends TestCase
         $this->assertEquals(666.67, $friday['average_order']);
         $this->assertEquals(40.0, $friday['sales_by_6pm_pct']);
         $this->assertEquals([33.3, 33.3, 33.3], [$friday['dine_in_pct'], $friday['takeout_pct'], $friday['delivery_pct']]);
-        $this->assertSame([2, 10.0, 200.0], [$friday['staff_headcount'], $friday['staff_hours'], $friday['sales_per_staff_hour']]);
+        $this->assertSame([2.0, 10.0, 200.0, 'manual'], [$friday['staff_headcount'], $friday['staff_hours'], $friday['sales_per_staff_hour'], $friday['staff_source']]);
         $this->assertSame([0, 0, 1], [$friday['reservations'], $friday['promo_running'], $friday['stalls_rented']]);
 
         $saturday = $features['2026-11-21'];

@@ -18,11 +18,16 @@ class ServiceDayFeatures
     public const COLUMNS = [
         'shift_opened', 'shift_closed', 'shift_hours', 'first_order', 'last_order', 'paid_orders', 'average_order',
         'sales_by_6pm_pct', 'dine_in_pct', 'takeout_pct', 'delivery_pct', 'staff_headcount', 'staff_hours',
-        'sales_per_staff_hour', 'reservations', 'reserved_guests', 'promo_running', 'stalls_rented',
-        'rainy_service_hours', 'sold_out_products',
+        'sales_per_staff_hour', 'staff_source', 'reservations', 'reserved_guests', 'promo_running', 'stalls_rented',
+        'rainy_service_hours', 'sold_out_products', 'day_note',
     ];
 
-    public function __construct(private StoreWeather $weather, private StockSignals $stock) {}
+    public function __construct(
+        private StoreWeather $weather,
+        private StockSignals $stock,
+        private HrisStaffing $staffing,
+        private ServiceDayNotes $notes,
+    ) {}
 
     /**
      * @param  list<string>  $dates  service dates (Y-m-d)
@@ -58,8 +63,8 @@ class ServiceDayFeatures
             $orders[$date][] = $order;
         }
 
-        $staffing = DB::table('service_day_staffing')->whereIn('service_date', $dates)
-            ->get(['service_date', 'headcount', 'staff_hours'])->keyBy(fn ($row) => $day($row->service_date));
+        $staffing = $this->staffing->forDates($dates);
+        $notes = $this->notes->forDates($dates);
 
         $bookings = [];
         foreach (DB::table('reservations')->where('reserved_at', '>=', $from)->where('reserved_at', '<', $until)
@@ -91,8 +96,8 @@ class ServiceDayFeatures
             $shift = $shifts[$date] ?? null;
             $hours = isset($shift['opened'], $shift['closed'])
                 ? round((strtotime((string) $shift['closed']) - strtotime((string) $shift['opened'])) / 3600, 2) : null;
-            $staff = $staffing->get($date);
-            $staffHours = $staff ? (float) $staff->staff_hours : null;
+            $staff = $staffing[$date] ?? null;
+            $staffHours = $staff['staff_hours'] ?? null;
             $dayStart = $date.' 00:00:00';
             $dayEnd = $date.' 23:59:59';
 
@@ -108,9 +113,11 @@ class ServiceDayFeatures
                 'dine_in_pct' => $type('dine_in'),
                 'takeout_pct' => $type('takeout'),
                 'delivery_pct' => $type('delivery'),
-                'staff_headcount' => $staff ? (int) $staff->headcount : null,
+                'staff_headcount' => $staff['headcount'] ?? null,
                 'staff_hours' => $staffHours,
                 'sales_per_staff_hour' => $staffHours > 0 ? round($total / $staffHours, 2) : null,
+                // hris: estimated from payroll days worked in the pay period; manual: entered for the date
+                'staff_source' => $staff['source'] ?? null,
                 'reservations' => $bookings[$date]['count'] ?? 0,
                 'reserved_guests' => $bookings[$date]['guests'] ?? 0,
                 'promo_running' => $promos->contains(fn ($promo) => ($promo->starts_at === null || (string) $promo->starts_at <= $dayEnd)
@@ -119,6 +126,7 @@ class ServiceDayFeatures
                     ->pluck('stall_id')->unique()->count(),
                 'rainy_service_hours' => $weather[$date]['rainy_hours'] ?? null,
                 'sold_out_products' => count($soldOut[$date] ?? []),
+                'day_note' => ServiceDayNotes::describe($notes[$date] ?? null) ?: null,
             ];
         }
 

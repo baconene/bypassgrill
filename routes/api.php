@@ -77,6 +77,8 @@ Route::prefix('v1')->group(function () {
         Route::middleware('role:cashier|admin|auditor')->group(function () {
             Route::get('/shift-checklist', [\App\Http\Controllers\Api\V1\ShiftChecklistController::class, 'index']);
             Route::post('/shift-checklist', [\App\Http\Controllers\Api\V1\ShiftChecklistController::class, 'store']);
+            Route::get('/service-day-notes', [\App\Http\Controllers\Api\V1\ServiceDayNoteController::class, 'show']);
+            Route::post('/service-day-notes', [\App\Http\Controllers\Api\V1\ServiceDayNoteController::class, 'store']);
         });
 
         Route::prefix('deposit-controls')->middleware('role:cashier|admin|auditor')->group(function () {

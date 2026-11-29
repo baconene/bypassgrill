@@ -38,6 +38,7 @@ class ShiftChecklist
         $expenses = $this->expenseCount($day);
         $payrollReleased = PayrollRecord::where('status', 'paid')->whereDate('paid_at', $day)->count();
         $payrollWaiting = PayrollRecord::whereIn('status', ['pending', 'approved'])->count();
+        $note = app(ServiceDayNotes::class)->forDates([$day])[$day] ?? null;
 
         $steps = [
             [
@@ -87,6 +88,18 @@ class ShiftChecklist
                 'marked' => in_array('payroll', $marks, true),
             ],
             [
+                'key' => 'day_note',
+                'title' => 'Note anything unusual about tonight',
+                'hint' => 'Closed early, short-staffed, a brownout, an event nearby… or nothing unusual. Odd nights are left out of the forecast.',
+                'href' => '/dashboard',
+                'phase' => 'after',
+                'done' => $note !== null,
+                'detail' => $note === null ? 'No note yet for today.' : 'Noted: '.ServiceDayNotes::describe($note).'.',
+                'manual' => false,
+                'marked' => false,
+                'note' => $note,
+            ],
+            [
                 'key' => 'close_deposit',
                 'title' => 'Close the deposit control',
                 'hint' => 'Capture the closing balances, then count and submit the cash and GCash.',
@@ -107,6 +120,7 @@ class ShiftChecklist
             'done' => $done,
             'total' => count($steps),
             'next' => collect($steps)->firstWhere('done', false)['title'] ?? null,
+            'note_options' => ServiceDayNotes::options(),
         ];
     }
 

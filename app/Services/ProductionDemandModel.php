@@ -272,6 +272,38 @@ class ProductionDemandModel
         return $weights > 0 ? round($total / $weights * $share[$weekday], 2) : null;
     }
 
+    /** Rain through this many service hours or more makes a rain-all-evening night. */
+    public const WET_HOURS = 6;
+
+    /**
+     * How a night with rain through the service hours sells against the forecast, learned walk-forward: each past
+     * date with observed weather is predicted from earlier dates (recency estimate), and the typical actual ÷
+     * forecast on rain-all-evening nights is shrunk toward 1 while examples are few. Applied only when the hourly
+     * forecast expects such a night; dry nights are left alone so the adjustment can only lower a forecast.
+     *
+     * @return array{factor: float, days: int}
+     */
+    public function rainFactor(array $days, int $halfLife = 21): array
+    {
+        $wet = [];
+        $past = [];
+        foreach ($days as $date => $day) {
+            if (($day['rainy_hours'] ?? null) !== null && count($past) >= 6
+                && ($estimate = $this->recencyEstimate($past, $day['weekday'], (string) $date, $halfLife)) > 0
+                && $day['rainy_hours'] >= self::WET_HOURS) {
+                $wet[] = $day['net_sales'] / $estimate;
+            }
+            $past[$date] = $day;
+        }
+        $n = count($wet);
+        if ($n === 0) {
+            return ['factor' => 1.0, 'days' => 0];
+        }
+        $factor = 1 + ($this->median($wet) - 1) * $n / ($n + self::UPLIFT_SHRINK);
+
+        return ['factor' => round(min(1.0, max(0.6, $factor)), 3), 'days' => $n];
+    }
+
     /**
      * The likely range around a forecast, from how far past days landed from it (actual ÷ forecast): the 20th to
      * 80th percentile, so about 6 in 10 days fall inside. Per weekday once it has 6 examples, else all days.

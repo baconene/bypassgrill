@@ -11,11 +11,14 @@ type Prediction = {
     range_low: number | null; range_high: number | null;
     observed_rain_mm: number | null; weather_source: 'forecast' | 'history' | 'unavailable';
     sold_out?: boolean | null;
+    forecast_rainy_hours?: number | null; rain_factor?: number | null;
+    note?: { tags: string[]; note: string | null; unusual: boolean } | null;
 };
+type NoteOption = { key: string; label: string; leaves_out: boolean };
 type SpecialDay = 'payday_long_weekend' | 'long_weekend' | 'holiday' | 'near_payday';
 type Report = {
     hits: number; misses: number; no_estimate: number; in_range: number; ranged: number; mean_error: number | null; mean_bias: number | null; baseline_mean_error: number | null;
-    sold_out?: number; sold_out_misses?: number;
+    sold_out?: number; sold_out_misses?: number; note_options?: NoteOption[];
     first_run: string | null; last_run: string | null; run_days: number; tolerance_pct: number; can_run_replay: boolean;
     predictions: { data: Prediction[]; current_page: number; last_page: number };
 };
@@ -37,6 +40,41 @@ const specialLabel: Record<SpecialDay, string> = {
     payday_long_weekend: 'Payday + long weekend', long_weekend: 'Long weekend', holiday: 'Holiday', near_payday: 'Near payday',
 };
 const pct = (uplift: number) => `${uplift >= 1 ? '+' : '−'}${Math.round(Math.abs(uplift - 1) * 100)}%`;
+// Admins can note a past night (closed early, short-staffed…) so it is explained and left out of training
+const editing = ref<string | null>(null);
+const noteTags = ref<string[]>([]);
+const noteText = ref('');
+const noteSaving = ref(false);
+const noteLabel = (key: string) => report.value?.note_options?.find((option) => option.key === key)?.label ?? key;
+function editNote(row: Prediction) {
+    editing.value = row.date;
+    noteTags.value = row.note ? [...row.note.tags] : [];
+    noteText.value = row.note?.note ?? '';
+}
+function toggleTag(key: string) {
+    if (noteTags.value.includes(key)) {
+        noteTags.value = noteTags.value.filter((tag) => tag !== key);
+    } else if (key === 'nothing_unusual') {
+        noteTags.value = [key];
+    } else {
+        noteTags.value = [...noteTags.value.filter((tag) => tag !== 'nothing_unusual'), key];
+    }
+}
+async function saveNote(row: Prediction) {
+    noteSaving.value = true;
+
+    try {
+        const { data } = await api.post<{ note: Prediction['note'] }>('/api/v1/service-day-notes', {
+            date: row.date, tags: noteTags.value, note: noteText.value.trim() || null,
+        });
+        row.note = data.note;
+        editing.value = null;
+    } catch {
+        replayStatus.value = 'Could not save the note. Try again.';
+    } finally {
+        noteSaving.value = false;
+    }
+}
 const status = { hit: 'Hit', miss: 'Miss', no_sales_record: 'Closed / no sales', no_estimate: 'No estimate', pending: 'Pending' };
 
 watch([type, asOf, page, refresh], async ([mode, date, current], _old, onCleanup) => {
@@ -223,8 +261,31 @@ function trace(name: 'estimate' | 'actual') {
                         {{ row.weather_source === 'history' ? 'Historical rain frequency' : 'Rain outlook' }}
                         {{ row.rain_chance === null ? '—' : Math.round(row.rain_chance) + '%' }} ·
                         Observed rain {{ row.observed_rain_mm === null ? '—' : row.observed_rain_mm + ' mm' }}<template v-if="row.sold_out"> ·
-                        <strong class="text-[#ad3b19]">Sold out</strong></template>
+                        <strong class="text-[#ad3b19]">Sold out</strong></template><template v-if="row.rain_factor"> ·
+                        Rain all evening expected ({{ row.forecast_rainy_hours }} h), lowered {{ pct(row.rain_factor) }}</template>
                     </p>
+                    <p v-if="row.note && editing !== row.date" class="mt-2 rounded bg-[#f6f2e9] p-2 text-xs">
+                        <strong>Night note:</strong> {{ row.note.tags.map(noteLabel).join(', ') }}<template v-if="row.note.note"> — {{ row.note.note }}</template>
+                        <span v-if="row.note.unusual" class="text-muted-foreground"> · left out of training</span>
+                    </p>
+                    <template v-if="report.can_run_replay && report.note_options && row.result !== 'pending'">
+                        <button v-if="editing !== row.date" type="button" class="mt-2 min-h-11 text-xs font-semibold text-[#ad3b19] underline" @click="editNote(row)">
+                            {{ row.note ? 'Edit night note' : 'Add night note' }}</button>
+                        <form v-else class="mt-2 grid gap-2" @submit.prevent="saveNote(row)">
+                            <div class="flex flex-wrap gap-1.5" role="group" :aria-label="`What happened on ${row.date}`">
+                                <button v-for="option in report.note_options" :key="option.key" type="button" :aria-pressed="noteTags.includes(option.key)"
+                                    class="min-h-9 rounded-full border px-2.5 text-xs aria-pressed:border-[#ad3b19] aria-pressed:bg-[#f2e5d8] aria-pressed:text-[#ad3b19]"
+                                    @click="toggleTag(option.key)">{{ option.label }}</button>
+                            </div>
+                            <label class="grid gap-1 text-xs">Details (optional)
+                                <input v-model="noteText" type="text" maxlength="500" class="min-h-10 rounded border px-2 text-sm" /></label>
+                            <div class="flex gap-2">
+                                <button type="submit" :disabled="noteSaving || !noteTags.length" class="min-h-10 rounded border px-3 text-xs font-semibold disabled:opacity-50">
+                                    {{ noteSaving ? 'Saving…' : 'Save note' }}</button>
+                                <button type="button" class="min-h-10 px-2 text-xs underline" @click="editing = null">Cancel</button>
+                            </div>
+                        </form>
+                    </template>
                 </article>
             </div>
             <p v-else class="rounded border bg-card p-4 text-sm">No predictions for this view.</p>

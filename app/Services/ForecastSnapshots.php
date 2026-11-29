@@ -119,6 +119,8 @@ class ForecastSnapshots
             'weather_source' => $day['weather_source'],
             'forecast_condition' => $day['condition'],
             'rain_chance' => $day['rain_chance'],
+            'forecast_rainy_hours' => $day['forecast_rainy_hours'] ?? null,
+            'rain_factor' => $day['rain_factor'] ?? null,
             'tolerance_pct' => self::TOLERANCE,
         ], $forecast['month']);
     }
@@ -168,7 +170,8 @@ class ForecastSnapshots
         $blank = array_fill_keys(ServiceDayFeatures::COLUMNS, null);
         yield ['service_date', 'weekday', 'special_day', 'holiday', 'forecast_as_of', 'forecast', 'range_low', 'range_high', 'actual',
             'actual_minus_forecast', 'weekday_average', 'weekday_average_error', 'result', 'days_from_payday',
-            'rain_chance_pct', 'observed_rain_mm', 'observed_condition', 'sold_out', 'training_days', 'model', ...ServiceDayFeatures::COLUMNS];
+            'rain_chance_pct', 'observed_rain_mm', 'observed_condition', 'sold_out', 'training_days', 'model',
+            'forecast_rainy_hours', 'rain_factor', ...ServiceDayFeatures::COLUMNS];
         foreach ($this->predictionQuery($type, $asOf)->orderBy('snapshots.service_date')->orderBy('snapshots.forecast_as_of')->cursor() as $row) {
             $date = CarbonImmutable::parse($row->service_date, StoreWeather::TIMEZONE);
             yield [
@@ -177,6 +180,7 @@ class ForecastSnapshots
                 $row->weekday_baseline, $row->baseline_error, $row->result, $row->payday_distance,
                 $row->rain_chance, $row->observed_rain_mm, $row->observed_condition,
                 $row->sold_out === null ? '' : ((bool) $row->sold_out ? 'yes' : 'no'), $row->sample_days, $row->model_version,
+                $row->forecast_rainy_hours ?? '', $row->rain_factor ?? '',
                 ...array_values(array_replace($blank, $features[substr((string) $row->service_date, 0, 10)] ?? [])),
             ];
         }
@@ -200,6 +204,9 @@ class ForecastSnapshots
         $runs = DB::table('production_forecast_snapshots')->where('run_type', $type);
         $results = $query->orderBy('snapshots.service_date', $asOf === null ? 'desc' : 'asc')->paginate(15)
             ->through(fn ($row) => $this->formatPrediction($row));
+        // End-of-shift notes, so a miss can be read next to what happened that night
+        $notes = app(ServiceDayNotes::class)->forDates(array_map(fn ($row) => $row['date'], $results->items()));
+        $results->through(fn ($row) => $row + ['note' => $notes[$row['date']] ?? null]);
 
         return [
             'hits' => (int) $stats->hits,
@@ -219,6 +226,7 @@ class ForecastSnapshots
             'last_run' => (clone $runs)->max('forecast_as_of'),
             'run_days' => (clone $runs)->distinct()->count('forecast_as_of'),
             'tolerance_pct' => self::TOLERANCE,
+            'note_options' => ServiceDayNotes::options(),
             'predictions' => $results,
         ];
     }
@@ -244,6 +252,8 @@ class ForecastSnapshots
             'rain_chance' => $row->rain_chance === null ? null : (float) $row->rain_chance,
             'observed_rain_mm' => $row->observed_rain_mm === null ? null : (float) $row->observed_rain_mm,
             'sold_out' => isset($row->sold_out) ? (bool) $row->sold_out : null,
+            'forecast_rainy_hours' => isset($row->forecast_rainy_hours) ? (int) $row->forecast_rainy_hours : null,
+            'rain_factor' => isset($row->rain_factor) ? (float) $row->rain_factor : null,
         ];
     }
 

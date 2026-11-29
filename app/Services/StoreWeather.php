@@ -11,6 +11,9 @@ use Illuminate\Support\Facades\Http;
 
 class StoreWeather
 {
+    /** A service hour counts as rainy in a forecast when the provider gives at least this chance of rain. */
+    public const LIKELY_RAIN_CHANCE = 50;
+
     public const TIMEZONE = 'Asia/Manila';
 
     private const ENDPOINT = 'https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline';
@@ -118,7 +121,8 @@ class StoreWeather
             $result[$date] = [
                 'rainy' => $rainy,
                 'condition' => $known ? ($rainy ? 'rain' : $condition) : null,
-                'rainy_hours' => !$forecast && $known ? count(array_filter($values, fn ($value) => $value >= 0.1)) : null,
+                // Observed: hours with measurable rain. Forecast: hours the provider gives a likely chance of rain.
+                'rainy_hours' => $known ? count(array_filter($values, fn ($value) => $value >= ($forecast ? self::LIKELY_RAIN_CHANCE : 0.1))) : null,
                 'rain_chance' => $forecast && $values !== [] ? max($values) : null,
                 'rain_mm' => !$forecast && $known ? round(array_sum($values), 2) : null,
             ];

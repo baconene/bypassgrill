@@ -36,16 +36,16 @@ class ShiftChecklistTest extends TestCase
         $payload = $this->actingAs($this->cashier())->getJson('/api/v1/shift-checklist')->assertOk()->json();
 
         $this->assertSame(0, $payload['done']);
-        $this->assertSame(5, $payload['total']);
+        $this->assertSame(6, $payload['total']);
         $this->assertSame('Open the deposit control', $payload['next']);
         foreach ($payload['steps'] as $step) {
             $this->assertFalse($step['done']);
         }
-        $this->assertSame([false, true, true, true, false], array_column($payload['steps'], 'manual'));
-        $this->assertSame(['before', 'before', 'before', 'after', 'after'], array_column($payload['steps'], 'phase'));
-        // Salary is released before the drawer is closed.
+        $this->assertSame([false, true, true, true, false, false], array_column($payload['steps'], 'manual'));
+        $this->assertSame(['before', 'before', 'before', 'after', 'after', 'after'], array_column($payload['steps'], 'phase'));
+        // Salary is released and the night noted before the drawer is closed.
         $this->assertSame(
-            ['open_deposit', 'stock', 'expenses', 'payroll', 'close_deposit'],
+            ['open_deposit', 'stock', 'expenses', 'payroll', 'day_note', 'close_deposit'],
             array_column($payload['steps'], 'key'),
         );
     }
@@ -91,9 +91,16 @@ class ShiftChecklistTest extends TestCase
             'status' => 'paid', 'paid_at' => now(),
         ]);
 
+        // The night's note: the shift tags it, which ticks the step and shows what was noted
+        $this->postJson('/api/v1/service-day-notes', ['date' => now()->toDateString(), 'tags' => ['short_staffed'], 'note' => 'Two out sick'])
+            ->assertOk()->assertJsonPath('note.unusual', true);
+        $this->postJson('/api/v1/service-day-notes', ['date' => now()->subDay()->toDateString(), 'tags' => ['closed_early']])
+            ->assertForbidden(); // earlier dates are for admins
+
         $shift->update(['closed_at' => now(), 'submitted_at' => now(), 'active_slot' => null]);
         $done = $this->getJson('/api/v1/shift-checklist')->json();
-        $this->assertSame(5, $done['done']);
+        $this->assertSame(6, $done['done']);
+        $this->assertSame('Noted: Short-staffed; Two out sick.', $this->steps($done)['day_note']['detail']);
         $this->assertNull($done['next']);
         $this->assertStringContainsString('1 payroll record released', $this->steps($done)['payroll']['detail']);
         $this->assertFalse($this->steps($done)['payroll']['manual']);

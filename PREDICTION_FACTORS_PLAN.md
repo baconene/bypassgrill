@@ -78,6 +78,27 @@ sales by 6 pm, dine-in/takeout/delivery share (`orders`), staff headcount, staff
 the misses with the walk-forward check; record orders refused for lack of stock (today the till blocks them
 without a trace); retry machine learning per product or per hour once these inputs exist.
 
+**Rain all evening, night notes, HRIS staffing (November 29, 2026).** The export with those columns showed order
+count drives about 79% of the swings (average order barely moves), and rain through the service hours drives
+most crashes: 19 nights with 6–7 rainy service hours sold 22% under forecast on average, 13 of them by more than
+15%; 8 of the 10 worst misses were such nights. The daily rain total hid it (corr −0.18 vs −0.37 for rainy
+hours). Built:
+
+- **Rain-all-evening factor.** `ProductionDemandModel::rainFactor` learns walk-forward how such nights sell
+  against the recency forecast (0.807 from 19 nights on the export), shrunk while examples are few and never
+  above 1. When the live hourly forecast gives ≥ 50% rain in 6+ service hours, the estimate and prep are scaled
+  by it. Replays never see weather ahead, so live snapshots store `forecast_rainy_hours` and `rain_factor`
+  (also in the export) to show whether it helps. Best case on the export (rain known): ₱3,236 → ₱3,095.
+- **Night notes.** `service_day_notes` + a "Note anything unusual about tonight" checklist step (cashier/admin,
+  tonight; admins can note past dates from the Predictions report). Tags: nothing unusual, closed early, opened
+  late, short-staffed, ran out of stock, brownout, heavy rain, event nearby, big group order, something else.
+  Every tag except "nothing unusual" and "heavy rain" leaves the night out of training. Export column `day_note`.
+- **Staffing from the HRIS.** `HrisStaffing`: payroll records have days worked per pay period, not daily
+  attendance, so each employee counts on a date as days worked ÷ service dates in the period (capped at 1);
+  staff hours use that night's deposit-control shift length (else opening to closing). A figure entered for the
+  date overrides it. Used by the export (`staff_source` = hris or manual) and the operating review. A short-staffed
+  night shows through its note, not this average.
+
 Single-day swings (coefficient of variation 21–31% by weekday) limit hits to about 1 in 3 for any model built on
 these inputs; the range and weekend total are the more useful planning numbers. Closed days have no receipts and
 are left out of training and scoring. `FORECAST_MODE=baseline` or `auto` switches back to the earlier models.
