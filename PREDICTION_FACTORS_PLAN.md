@@ -66,6 +66,18 @@ re-tuned before every date):
 v5 is about level with v4 on sales alone. The gain from here is in explaining crash days: sold-out flags will show
 how many misses were stock, not customers, once the export has the new column.
 
+**How each day ran, in the export (November 29, 2026).** The replay with v5 live scored 25/62 hits, ₱3,236
+average error, −₱260 bias (weekday average: 24/62, ₱3,376, −₱685); Sep–Nov ₱2,980 vs ₱3,231. Machine learning on
+calendar inputs, alone or as a correction on top of v5 (ridge, random forest, gradient boosting, walk-forward),
+did worse every time, so the next gains need new inputs. The predictions CSV now ends with
+`ServiceDayFeatures` columns for every past date, to line up against misses before any feeds the forecast:
+shift opened/closed and hours (`deposit_controls`), first/last paid order, paid orders, average order, share of
+sales by 6 pm, dine-in/takeout/delivery share (`orders`), staff headcount, staff hours and sales per staff hour
+(`service_day_staffing`), reservations and reserved guests, promo running (`advertisements`), stalls rented
+(`rental_schedules`), rainy service hours (cached weather only), and products sold out. Next: test each against
+the misses with the walk-forward check; record orders refused for lack of stock (today the till blocks them
+without a trace); retry machine learning per product or per hour once these inputs exist.
+
 Single-day swings (coefficient of variation 21–31% by weekday) limit hits to about 1 in 3 for any model built on
 these inputs; the range and weekend total are the more useful planning numbers. Closed days have no receipts and
 are left out of training and scoring. `FORECAST_MODE=baseline` or `auto` switches back to the earlier models.

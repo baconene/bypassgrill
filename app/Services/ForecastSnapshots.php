@@ -160,9 +160,15 @@ class ForecastSnapshots
     public function exportRows(string $type, ?string $asOf): \Generator
     {
         $calendar = app(HolidayCalendar::class);
+        // How each date actually ran (hours, staffing, orders, bookings, promos, rain in service hours), to line up
+        // against the misses before any of it feeds the forecast
+        $dates = (clone $this->predictionQuery($type, $asOf))->where('snapshots.service_date', '<', now(StoreWeather::TIMEZONE)->toDateString())
+            ->distinct()->pluck('snapshots.service_date')->map(fn ($date) => substr((string) $date, 0, 10))->all();
+        $features = app(ServiceDayFeatures::class)->forDates($dates, CarbonImmutable::now(StoreWeather::TIMEZONE));
+        $blank = array_fill_keys(ServiceDayFeatures::COLUMNS, null);
         yield ['service_date', 'weekday', 'special_day', 'holiday', 'forecast_as_of', 'forecast', 'range_low', 'range_high', 'actual',
             'actual_minus_forecast', 'weekday_average', 'weekday_average_error', 'result', 'days_from_payday',
-            'rain_chance_pct', 'observed_rain_mm', 'observed_condition', 'sold_out', 'training_days', 'model'];
+            'rain_chance_pct', 'observed_rain_mm', 'observed_condition', 'sold_out', 'training_days', 'model', ...ServiceDayFeatures::COLUMNS];
         foreach ($this->predictionQuery($type, $asOf)->orderBy('snapshots.service_date')->orderBy('snapshots.forecast_as_of')->cursor() as $row) {
             $date = CarbonImmutable::parse($row->service_date, StoreWeather::TIMEZONE);
             yield [
@@ -171,6 +177,7 @@ class ForecastSnapshots
                 $row->weekday_baseline, $row->baseline_error, $row->result, $row->payday_distance,
                 $row->rain_chance, $row->observed_rain_mm, $row->observed_condition,
                 $row->sold_out === null ? '' : ((bool) $row->sold_out ? 'yes' : 'no'), $row->sample_days, $row->model_version,
+                ...array_values(array_replace($blank, $features[substr((string) $row->service_date, 0, 10)] ?? [])),
             ];
         }
     }
