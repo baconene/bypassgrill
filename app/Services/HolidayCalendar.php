@@ -14,7 +14,7 @@ use Carbon\CarbonImmutable;
 class HolidayCalendar
 {
     // Most specific first: a day gets the first kind that applies.
-    public const SPECIAL_DAYS = ['payday_long_weekend', 'long_weekend', 'holiday', 'near_payday'];
+    public const SPECIAL_DAYS = ['thirteenth_month', 'payday_long_weekend', 'long_weekend', 'holiday', 'near_payday'];
 
     /** @var array<string, array{name: string, day_off: bool}>|null */
     private ?array $holidays = null;
@@ -26,6 +26,11 @@ class HolidayCalendar
 
     public function specialDay(CarbonImmutable $date): ?string
     {
+        // The December bonus season outweighs the usual payday/long-weekend signal, so it is checked first.
+        if ($this->isThirteenthMonth($date)) {
+            return 'thirteenth_month';
+        }
+
         if ($run = $this->longWeekend($date)) {
             [$start, $end] = $run;
             for ($day = $start->subDays(3); $day->lte($end); $day = $day->addDay()) {
@@ -71,6 +76,19 @@ class HolidayCalendar
         }
 
         return null;
+    }
+
+    /** A date in the configured December 13th-month / bonus window, when the factor is enabled (uplift above 1). */
+    public function isThirteenthMonth(CarbonImmutable $date): bool
+    {
+        $window = config('services.forecast.thirteenth_month');
+        if ((float) ($window['uplift'] ?? 1.0) <= 1.0) {
+            return false;
+        }
+        // Both bounds are within December, so a plain MM-DD string comparison orders them correctly.
+        $monthDay = $date->format('m-d');
+
+        return $monthDay >= ($window['start'] ?? '12-13') && $monthDay <= ($window['end'] ?? '12-31');
     }
 
     private function dayOff(CarbonImmutable $date): bool

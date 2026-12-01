@@ -305,6 +305,35 @@ class ProductionDemandModel
     }
 
     /**
+     * The uplift for a seasonal tag that may have no history yet (the December 13th-month / bonus season). Once
+     * there are 3+ past dates with the tag it learns the real uplift (actual ÷ recency forecast, shrunk toward 1
+     * like any other); until then it uses the admin-set starting uplift, since the forecast has nothing to learn
+     * from. $training must be keyed by date in date order.
+     *
+     * @return array{factor: float, days: int, source: string}
+     */
+    public function seasonalUplift(array $training, string $tag, float $startingUplift, int $halfLife = 21): array
+    {
+        $ratios = [];
+        $past = [];
+        foreach ($training as $date => $day) {
+            if (($day['special'] ?? null) === $tag && count($past) >= 6
+                && ($estimate = $this->recencyEstimate($past, $day['weekday'], (string) $date, $halfLife)) > 0) {
+                $ratios[] = $day['net_sales'] / $estimate;
+            }
+            $past[$date] = $day;
+        }
+        $n = count($ratios);
+        if ($n >= 3) {
+            $factor = 1 + ($this->median($ratios) - 1) * $n / ($n + self::UPLIFT_SHRINK);
+
+            return ['factor' => round(min(2.0, max(0.6, $factor)), 3), 'days' => $n, 'source' => 'learned'];
+        }
+
+        return ['factor' => round(min(2.0, max(0.6, $startingUplift)), 3), 'days' => $n, 'source' => 'starting'];
+    }
+
+    /**
      * The likely range around a forecast, from how far past days landed from it (actual ÷ forecast): the 20th to
      * 80th percentile, so about 6 in 10 days fall inside. Per weekday once it has 6 examples, else all days.
      *

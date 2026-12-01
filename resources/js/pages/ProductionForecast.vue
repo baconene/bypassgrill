@@ -31,16 +31,17 @@ type Economics = {
     expenses_per_service_day: number | null; break_even: number | null;
 };
 
-type SpecialDay = 'payday_long_weekend' | 'long_weekend' | 'holiday' | 'near_payday';
+type SpecialDay = 'thirteenth_month' | 'payday_long_weekend' | 'long_weekend' | 'holiday' | 'near_payday';
 type Model = {
     training_days: number; weather_days: number; test_days: number; weekday_mae: number | null; context_mae: number | null;
     factor_mae: number | null; level_mae: number | null; recency_mae: number | null; use_context: boolean; mode: 'baseline' | 'context' | 'factors' | 'level' | 'recency'; bias: number;
     recency: { half_life: number; skip_sold_out: boolean } | null; sold_out_days: number;
     rain?: { factor: number; days: number };
+    season?: { factor: number; days: number; source: 'off' | 'starting' | 'learned' };
     settings: string | null; tested_settings: number; forced_baseline?: boolean;
 };
 const specialLabel: Record<SpecialDay, string> = {
-    payday_long_weekend: 'Payday + long weekend', long_weekend: 'Long weekend', holiday: 'Holiday', near_payday: 'Near payday',
+    thirteenth_month: '13th-month / bonus season', payday_long_weekend: 'Payday + long weekend', long_weekend: 'Long weekend', holiday: 'Holiday', near_payday: 'Near payday',
 };
 const pct = (uplift: number) => `${uplift >= 1 ? '+' : '−'}${Math.round(Math.abs(uplift - 1) * 100)}%`;
 const modelLabel = {
@@ -139,6 +140,10 @@ onUnmounted(() => scope.abort());
                     <template v-else-if="day.uplift !== null && day.uplift < 1"> Past days like this sold about {{ pct(day.uplift) }} less, so sales and prep below are lowered to match.</template>
                     <template v-else> Not enough past days like this yet to adjust the estimate. Watch for a busier shift.</template>
                 </p>
+                <p v-if="day.special_day === 'thirteenth_month' && model && model.season && model.season.factor > 1" class="rounded-md border border-[#e4c4ab] bg-[#f2e5d8] p-3 text-sm">
+                    <strong>13th-month / bonus season.</strong>
+                    <template v-if="model.season.source === 'starting'"> No past December yet, so sales and prep are raised a set {{ pct(model.season.factor) }} for the pay-and-bonus weeks. Watch the first weekend and tell me if it is too high or low.</template>
+                    <template v-else> Past December dates like this sold about {{ pct(model.season.factor) }}, so sales and prep are raised to match.</template></p>
                 <p v-if="day.rain_factor !== null" class="rounded-md border border-[#b9cbd8] bg-[#e8eff4] p-3 text-sm">
                     <strong>Rain expected all evening</strong> ({{ day.forecast_rainy_hours }} service hours with a likely chance of rain).
                     Past nights like this sold about {{ pct(day.rain_factor) }}, so sales and prep below are lowered to match. Check the sky before prepping the last batch.</p>
@@ -165,6 +170,7 @@ onUnmounted(() => scope.abort());
                         <p>{{ modelLabel[model.mode ?? (model.use_context ? 'context' : 'baseline')] }}
                             <template v-if="model.mode === 'factors' && model.settings"> {{ model.settings }}</template>
                             <template v-if="model.mode === 'recency' && model.recency"> A date counts half after {{ Math.round(model.recency.half_life / 7) }} weeks<template v-if="model.recency.skip_sold_out">; days that sold out are left out, since stock, not customers, capped them</template>.</template></p>
+                        <p v-if="model.season && model.season.factor > 1">13th-month / bonus season: {{ model.season.source === 'learned' ? `learned ${pct(model.season.factor)} from ${model.season.days} past December dates` : `a set ${pct(model.season.factor)} until December sales build up history` }}.</p>
                         <p v-if="model.rain && model.rain.days">Rain through the service hours ({{ model.rain.days }} past nights) has meant sales about {{ pct(model.rain.factor) }} against the forecast; applied when the hourly forecast expects it.</p>
                         <p v-if="model.sold_out_days">{{ model.sold_out_days }} past service dates sold out of something with service time left.</p>
                         <p v-if="model.tested_settings">Tuned on your sales: {{ model.tested_settings }} settings tested; a setting is used only if it beats the weekday average by at least 3%.</p>

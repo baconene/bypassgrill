@@ -99,6 +99,21 @@ hours). Built:
   date overrides it. Used by the export (`staff_source` = hris or manual) and the operating review. A short-staffed
   night shows through its note, not this average.
 
+**December 13th-month / bonus season (December 1, 2026).** The data is June–November only, so the model has never
+seen a December — the one month that breaks the trend in PH (13th-month pay due by Dec 24, government/private
+bonuses, Christmas parties and catering). The Nov 27 note ("big group / catering order; pay and bonus of govt
+employee", +₱6,993 over) was the leading edge. Left alone the recency model, following a falling trend, would
+under-forecast December's strong days. Built:
+
+- `HolidayCalendar` tags dates in a configurable December window (`services.forecast.thirteenth_month`, default
+  Dec 13–31) as `thirteenth_month`, outranking payday/long-weekend. Setting the uplift to 1.0 turns it off.
+- `ProductionDemandModel::seasonalUplift` applies the admin starting uplift (default +20%, `FORECAST_THIRTEENTH_MONTH_UPLIFT`)
+  while there is no December history, and learns the real uplift (actual ÷ recency forecast, shrunk) once there are
+  3+ past December dates — so next year it self-corrects.
+- Applied as a multiplier on the recency estimate and the prep scale (works in replay and live, since the calendar
+  knows December ahead). Shown on the Production Forecast page and the Predictions report, flagged "estimated" vs
+  "learned". Revisit the starting value after the first December weekends.
+
 Single-day swings (coefficient of variation 21–31% by weekday) limit hits to about 1 in 3 for any model built on
 these inputs; the range and weekend total are the more useful planning numbers. Closed days have no receipts and
 are left out of training and scoring. `FORECAST_MODE=baseline` or `auto` switches back to the earlier models.

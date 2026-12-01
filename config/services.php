@@ -43,6 +43,18 @@ return [
         'forecast_mode' => env('FORECAST_MODE', 'recency'),
     ],
 
+    'forecast' => [
+        // 13th-month / Christmas bonus season: Dec pay-and-bonus weeks sell above the year's trend. With no
+        // December history the forecast has nothing to learn from, so it applies this starting uplift to dates in
+        // the window below; once there are 3+ past December dates it learns the real uplift instead. Set the
+        // uplift to 1.0 to turn the factor off. Window is MM-DD, inclusive, within December.
+        'thirteenth_month' => [
+            'uplift' => (float) env('FORECAST_THIRTEENTH_MONTH_UPLIFT', 1.2),
+            'start' => env('FORECAST_THIRTEENTH_MONTH_START', '12-13'),
+            'end' => env('FORECAST_THIRTEENTH_MONTH_END', '12-31'),
+        ],
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

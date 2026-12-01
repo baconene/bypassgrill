@@ -205,6 +205,11 @@ class OperatingInsights
             }
             // How rain-all-evening nights sell against the forecast; applied only with a live hourly forecast
             $validation['rain'] = $this->model->rainFactor($training, $validation['recency']['half_life'] ?? 21);
+            // December 13th-month / bonus-season uplift: learned once there is history, else the admin starting value
+            $season = config('services.forecast.thirteenth_month');
+            $validation['season'] = (float) ($season['uplift'] ?? 1.0) > 1.0
+                ? $this->model->seasonalUplift($training, 'thirteenth_month', (float) $season['uplift'], $validation['recency']['half_life'] ?? 21)
+                : ['factor' => 1.0, 'days' => 0, 'source' => 'off'];
             $kinds = $validation['config'] === null ? [] : ProductionDemandModel::kinds($validation['config']['kinds']);
             $this->tuned[$key] = [$validation, $validation + [
                 'uplifts' => $kinds === [] ? [] : $this->model->uplifts($training, $kinds),
@@ -297,6 +302,11 @@ class OperatingInsights
                 $salesEstimate = $recent;
                 $trend = $weekdayAverage > 0 ? round($recent / $weekdayAverage, 3) : null;
             }
+        }
+        // The December bonus season lifts sales above the year's trend; applied whether or not there is history yet
+        if ($salesEstimate !== null && $special === 'thirteenth_month' && ($fit['season']['factor'] ?? 1.0) != 1.0) {
+            $uplift = $fit['season']['factor'];
+            $salesEstimate = round($salesEstimate * $uplift, 2);
         }
         // Rain expected through the service hours: lower the estimate by what such nights have sold, once there
         // are enough of them. Only with a live hourly forecast; replays never see the weather ahead of time.

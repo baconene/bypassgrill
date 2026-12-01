@@ -15,7 +15,7 @@ type Prediction = {
     note?: { tags: string[]; note: string | null; unusual: boolean } | null;
 };
 type NoteOption = { key: string; label: string; leaves_out: boolean };
-type SpecialDay = 'payday_long_weekend' | 'long_weekend' | 'holiday' | 'near_payday';
+type SpecialDay = 'thirteenth_month' | 'payday_long_weekend' | 'long_weekend' | 'holiday' | 'near_payday';
 type Report = {
     hits: number; misses: number; no_estimate: number; in_range: number; ranged: number; mean_error: number | null; mean_bias: number | null; baseline_mean_error: number | null;
     sold_out?: number; sold_out_misses?: number; note_options?: NoteOption[];
@@ -37,7 +37,7 @@ const money = (value: number | null) => value === null ? '—' : pesos.format(va
 const monthDay = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const dayLabel = (date: string) => monthDay.format(new Date(date + 'T00:00:00Z'));
 const specialLabel: Record<SpecialDay, string> = {
-    payday_long_weekend: 'Payday + long weekend', long_weekend: 'Long weekend', holiday: 'Holiday', near_payday: 'Near payday',
+    thirteenth_month: '13th-month / bonus season', payday_long_weekend: 'Payday + long weekend', long_weekend: 'Long weekend', holiday: 'Holiday', near_payday: 'Near payday',
 };
 const pct = (uplift: number) => `${uplift >= 1 ? '+' : '−'}${Math.round(Math.abs(uplift - 1) * 100)}%`;
 // Admins can note a past night (closed early, short-staffed…) so it is explained and left out of training
