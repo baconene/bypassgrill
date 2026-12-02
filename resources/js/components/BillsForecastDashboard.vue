@@ -31,6 +31,11 @@ const months = ref(6);
 const busy = ref(false);
 const error = ref('');
 const view = ref('overview');
+const search = ref('');
+const visibleCount = ref(12);
+watch([view, search], () => {
+    visibleCount.value = 12;
+});
 const from = ref('');
 const to = ref('');
 const categories = ref<string[]>([]);
@@ -143,6 +148,16 @@ watch(details, (rows) =>
             : [...new Set(rows.map((r) => r.bill_id))],
     ),
 );
+const searchedDetails = computed(() =>
+    details.value.filter((r) =>
+        (r.name + ' ' + r.category)
+            .toLowerCase()
+            .includes(search.value.toLowerCase()),
+    ),
+);
+watch(details, () => {
+    visibleCount.value = 12;
+});
 const monthKeys = computed(() =>
     today.value
         ? Array.from({ length: months.value }, (_, i) =>
@@ -308,6 +323,7 @@ function selectMonth(index: number) {
         return;
     }
 
+    view.value = 'payments';
     from.value = m + '-01';
     to.value = addDays(monthAt(m + '-01', 1) + '-01', -1);
 }
@@ -334,6 +350,24 @@ const chartOptions = computed<ApexOptions>(() => ({
     yaxis: { labels: { formatter: (v: number) => money(Math.round(v * 100)) } },
     tooltip: { y: { formatter: (v: number) => money(Math.round(v * 100)) } },
     legend: { position: 'bottom' },
+    responsive: [
+        {
+            breakpoint: 640,
+            options: {
+                legend: { show: false },
+                yaxis: {
+                    labels: {
+                        formatter: (v: number) =>
+                            '₱' +
+                            (Math.abs(v) >= 1000
+                                ? (v / 1000).toFixed(0) + 'k'
+                                : v.toFixed(0)),
+                    },
+                },
+                xaxis: { labels: { rotate: -45, hideOverlappingLabels: true } },
+            },
+        },
+    ],
     noData: { text: 'No scheduled payments' },
 }));
 const categoryRows = computed(() => {
@@ -621,7 +655,34 @@ async function pay(r: BillPayment) {
         </p>
         <p v-if="!report && busy" role="status">Loading payment schedules…</p>
         <template v-if="report && !error">
-            <div class="space-y-4 rounded-xl border bg-card p-4">
+            <nav class="forecast-nav" aria-label="Forecast sections">
+                <button
+                    v-for="item in [
+                        { key: 'overview', label: 'Overview' },
+                        { key: 'payments', label: 'Payments' },
+                        { key: 'plans', label: 'Plans' },
+                        { key: 'category', label: 'Categories' },
+                    ]"
+                    :key="item.key"
+                    class="control"
+                    :aria-pressed="view === item.key"
+                    @click="view = item.key"
+                >
+                    {{ item.label }}
+                </button>
+            </nav>
+            <details
+                class="forecast-filters space-y-4 rounded-xl border bg-card p-4"
+            >
+                <summary class="cursor-pointer font-semibold">
+                    Filters &amp; allocation
+                    <span class="text-sm font-normal text-muted-foreground"
+                        >· {{ status === 'all' ? 'All statuses' : status }} ·
+                        {{
+                            business ? 'Business amounts' : 'Full amounts'
+                        }}</span
+                    >
+                </summary>
                 <div class="flex flex-wrap gap-3">
                     <label
                         >Due from<input
@@ -710,8 +771,11 @@ async function pay(r: BillPayment) {
                     at full value, shown separately and excluded from allocated
                     totals.
                 </p>
-            </div>
-            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+            </details>
+            <div
+                v-if="view === 'overview'"
+                class="summary-cards grid grid-cols-2 gap-3 xl:grid-cols-5"
+            >
                 <article
                     v-for="card in cards"
                     :key="card.title"
@@ -732,22 +796,11 @@ async function pay(r: BillPayment) {
                     </p>
                 </article>
             </div>
-            <div class="flex gap-2" aria-label="Report view">
-                <button
-                    class="control"
-                    :aria-pressed="view === 'overview'"
-                    @click="view = 'overview'"
-                >
-                    Overview</button
-                ><button
-                    class="control"
-                    :aria-pressed="view === 'category'"
-                    @click="view = 'category'"
-                >
-                    By Category
-                </button>
-            </div>
-            <section class="rounded-xl border bg-card p-4">
+
+            <section
+                v-if="view === 'overview' || view === 'category'"
+                class="rounded-xl border bg-card p-4"
+            >
                 <div class="flex flex-wrap items-center justify-between gap-3">
                     <h3 class="text-lg font-bold">
                         Monthly payments
@@ -779,7 +832,18 @@ async function pay(r: BillPayment) {
                     :options="chartOptions"
                     :series="chartSeries"
                 />
-                <div class="flex flex-wrap gap-2">
+                <div class="mobile-chart-legend">
+                    <span
+                        v-for="g in chartGroups"
+                        :key="g.label"
+                        class="text-xs"
+                        ><i :style="{ background: g.color }"></i
+                        >{{ g.label }}</span
+                    ><span class="text-xs"
+                        ><i style="background: #64748b"></i>Already paid</span
+                    >
+                </div>
+                <div class="month-shortcuts flex flex-wrap gap-2">
                     <button
                         v-for="(m, i) in monthKeys"
                         :key="m"
@@ -923,7 +987,10 @@ async function pay(r: BillPayment) {
                     Export category summary CSV
                 </button>
             </section>
-            <section class="space-y-3 rounded-xl border bg-card p-4">
+            <section
+                v-if="view === 'overview'"
+                class="weekly-payments space-y-3 rounded-xl border bg-card p-4"
+            >
                 <h3 class="text-lg font-bold">
                     Upcoming payments · next 30 days
                 </h3>
@@ -961,7 +1028,6 @@ async function pay(r: BillPayment) {
                     v-for="week in weekly"
                     :key="week.start"
                     class="rounded-lg border p-3"
-                    :open="week.start === today"
                 >
                     <summary class="font-semibold">
                         {{ week.start }} – {{ week.end }} · unpaid
@@ -991,18 +1057,24 @@ async function pay(r: BillPayment) {
                             </thead>
                             <tbody>
                                 <tr v-for="r in week.rows" :key="r.key">
-                                    <td>{{ r.due_date }}</td>
-                                    <td>{{ r.name }}</td>
-                                    <td>{{ r.category }}</td>
-                                    <td>
+                                    <td data-label="Due">{{ r.due_date }}</td>
+                                    <td data-label="Bill">{{ r.name }}</td>
+                                    <td data-label="Category">
+                                        {{ r.category }}
+                                    </td>
+                                    <td data-label="Installment">
                                         {{
                                             r.number
                                                 ? `${r.number} of ${r.count}`
                                                 : '—'
                                         }}
                                     </td>
-                                    <td>{{ displayAmount(r) }}</td>
-                                    <td>{{ statusOf(r, today) }}</td>
+                                    <td data-label="Amount">
+                                        {{ displayAmount(r) }}
+                                    </td>
+                                    <td data-label="Status">
+                                        {{ statusOf(r, today) }}
+                                    </td>
                                 </tr>
                                 <tr v-if="!week.rows.length">
                                     <td colspan="6">No payments scheduled.</td>
@@ -1012,8 +1084,20 @@ async function pay(r: BillPayment) {
                     </div>
                 </details>
             </section>
-            <section class="space-y-3 rounded-xl border bg-card p-4">
-                <h3 class="text-lg font-bold">Installment timeline</h3>
+            <section
+                v-if="view === 'plans'"
+                class="space-y-3 rounded-xl border bg-card p-4"
+            >
+                <h3 class="text-lg font-bold">
+                    Installment timeline · {{ plans.length }} plans
+                </h3>
+                <label class="block"
+                    >Find a plan<input
+                        v-model="search"
+                        type="search"
+                        class="control w-full"
+                        placeholder="Search purchase name"
+                /></label>
                 <p class="text-sm text-muted-foreground">
                     Remaining commitments by final due date. Ending a purchase
                     plan does not remove future operating or replenishment
@@ -1040,7 +1124,11 @@ async function pay(r: BillPayment) {
                     >
                 </div>
                 <details
-                    v-for="p in plans"
+                    v-for="p in plans
+                        .filter((p) =>
+                            p.name.toLowerCase().includes(search.toLowerCase()),
+                        )
+                        .slice(0, visibleCount)"
                     :key="p.id"
                     class="rounded-lg border p-3"
                 >
@@ -1078,11 +1166,25 @@ async function pay(r: BillPayment) {
                         </li>
                     </ul>
                 </details>
+                <button
+                    v-if="
+                        plans.filter((p) =>
+                            p.name.toLowerCase().includes(search.toLowerCase()),
+                        ).length > visibleCount
+                    "
+                    class="control"
+                    @click="visibleCount += 12"
+                >
+                    Show 12 more plans
+                </button>
                 <p v-if="!plans.length" class="text-muted-foreground">
                     No remaining installments match these filters.
                 </p>
             </section>
-            <section class="space-y-4 rounded-xl border bg-card p-4">
+            <section
+                v-if="view === 'payments'"
+                class="payment-details space-y-4 rounded-xl border bg-card p-4"
+            >
                 <div class="flex flex-wrap justify-between gap-3">
                     <h3 class="text-lg font-bold">
                         Payment details · {{ details.length }} payments
@@ -1097,7 +1199,17 @@ async function pay(r: BillPayment) {
                     through {{ report.end_date }}; all recorded installments
                     remain available.
                 </p>
-                <div class="max-h-[36rem] overflow-x-auto">
+                <label class="block"
+                    >Find a payment<input
+                        v-model="search"
+                        type="search"
+                        class="control w-full"
+                        placeholder="Search purchase or category"
+                /></label>
+                <p class="text-sm text-muted-foreground" aria-live="polite">
+                    {{ searchedDetails.length }} matching payments
+                </p>
+                <div class="overflow-x-auto">
                     <table>
                         <thead>
                             <tr>
@@ -1112,15 +1224,18 @@ async function pay(r: BillPayment) {
                         </thead>
                         <tbody>
                             <tr
-                                v-for="r in details"
+                                v-for="r in searchedDetails.slice(
+                                    0,
+                                    visibleCount,
+                                )"
                                 :key="r.key"
                                 :class="{
                                     'text-red-700':
                                         statusOf(r, today) === 'overdue',
                                 }"
                             >
-                                <td>{{ r.due_date }}</td>
-                                <td>
+                                <td data-label="Due">{{ r.due_date }}</td>
+                                <td data-label="Purchase">
                                     {{ r.name
                                     }}<small
                                         class="block text-muted-foreground"
@@ -1131,7 +1246,7 @@ async function pay(r: BillPayment) {
                                         }}</small
                                     >
                                 </td>
-                                <td>
+                                <td data-label="Category / usage">
                                     {{ r.category
                                     }}<small class="block"
                                         >{{ r.usage || 'Unclassified'
@@ -1142,16 +1257,20 @@ async function pay(r: BillPayment) {
                                         }}</small
                                     >
                                 </td>
-                                <td>
+                                <td data-label="Installment">
                                     {{
                                         r.number
                                             ? `${r.number} of ${r.count}`
                                             : '—'
                                     }}
                                 </td>
-                                <td>{{ displayAmount(r) }}</td>
-                                <td>{{ statusOf(r, today) }}</td>
-                                <td>
+                                <td data-label="Amount">
+                                    {{ displayAmount(r) }}
+                                </td>
+                                <td data-label="Status">
+                                    {{ statusOf(r, today) }}
+                                </td>
+                                <td data-label="Action">
                                     <button
                                         v-if="r.can_pay"
                                         :disabled="saving"
@@ -1167,7 +1286,7 @@ async function pay(r: BillPayment) {
                                     >
                                 </td>
                             </tr>
-                            <tr v-if="!details.length">
+                            <tr v-if="!searchedDetails.length">
                                 <td colspan="7">
                                     No payments match. Clear filters to return
                                     to the full list.
@@ -1176,6 +1295,13 @@ async function pay(r: BillPayment) {
                         </tbody>
                     </table>
                 </div>
+                <button
+                    v-if="searchedDetails.length > visibleCount"
+                    class="control"
+                    @click="visibleCount += 12"
+                >
+                    Show 12 more payments
+                </button>
                 <details>
                     <summary class="cursor-pointer font-semibold">
                         Classify purchases &amp; manage categories
@@ -1316,7 +1442,10 @@ async function pay(r: BillPayment) {
                     </form>
                 </details>
             </section>
-            <section class="rounded-xl border bg-card p-4">
+            <section
+                v-if="view === 'overview'"
+                class="rounded-xl border bg-card p-4"
+            >
                 <h3 class="font-bold">Projected closing cash</h3>
                 <p class="mt-2 text-sm text-muted-foreground">
                     A cash balance forecast needs an opening cash balance with
@@ -1337,6 +1466,160 @@ async function pay(r: BillPayment) {
     </section>
 </template>
 <style scoped>
+@media (max-width: 359px) {
+    .forecast-nav {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+}
+.forecast-nav {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.375rem;
+}
+.forecast-nav .control {
+    padding: 0.65rem 0.25rem;
+}
+.forecast-nav button[aria-pressed='true'] {
+    background: #29251f;
+    color: #fff;
+}
+.mobile-chart-legend {
+    display: none;
+}
+.control {
+    max-width: 100%;
+}
+@media (max-width: 639px) {
+    .bill-dashboard {
+        min-width: 0;
+    }
+    .bill-dashboard header h2 {
+        font-size: 1.35rem;
+    }
+    .bill-dashboard header p {
+        max-width: 30ch;
+    }
+    .summary-cards article {
+        padding: 0.75rem;
+        min-width: 0;
+    }
+    .summary-cards article:first-child {
+        grid-column: 1 / -1;
+    }
+    .summary-cards article p.text-2xl {
+        font-size: 1.2rem;
+        overflow-wrap: anywhere;
+    }
+    .summary-cards article p.text-sm {
+        font-size: 0.75rem;
+    }
+    .forecast-filters > div:first-of-type {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
+    .forecast-filters label {
+        min-width: 0;
+    }
+    .forecast-filters label > .control {
+        width: 100%;
+    }
+    .control {
+        min-height: 44px;
+    }
+    input.control,
+    select.control {
+        font-size: 16px;
+    }
+    .mobile-chart-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem 0.75rem;
+        margin-bottom: 1rem;
+    }
+    .mobile-chart-legend i {
+        display: inline-block;
+        width: 0.6rem;
+        height: 0.6rem;
+        margin-right: 0.3rem;
+        border-radius: 2px;
+    }
+    .month-shortcuts {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .payment-details table,
+    .payment-details tbody,
+    .payment-details tr,
+    .payment-details td {
+        display: block;
+        width: 100%;
+    }
+    .payment-details thead {
+        display: none;
+    }
+    .payment-details tr {
+        border: 1px solid var(--border);
+        border-radius: 0.75rem;
+        padding: 0.75rem;
+        margin-bottom: 0.75rem;
+    }
+    .payment-details td {
+        border: 0;
+        padding: 0.35rem 0;
+        overflow-wrap: anywhere;
+    }
+    .payment-details td::before {
+        content: attr(data-label);
+        display: block;
+        font-size: 0.7rem;
+        color: var(--muted-foreground);
+    }
+    .payment-details tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.25rem 0.75rem;
+    }
+    .payment-details td[data-label='Purchase'],
+    .payment-details td[data-label='Action'],
+    .payment-details td[colspan] {
+        grid-column: 1 / -1;
+    }
+    .payment-details td[data-label='Purchase'] {
+        font-weight: 600;
+    }
+    .payment-details td[data-label='Amount'] {
+        font-size: 1.15rem;
+        font-weight: 700;
+    }
+    .payment-details td .control {
+        width: 100%;
+    }
+    .weekly-payments table,
+    .weekly-payments tbody,
+    .weekly-payments tr,
+    .weekly-payments td {
+        display: block;
+        width: 100%;
+    }
+    .weekly-payments thead {
+        display: none;
+    }
+    .weekly-payments tr {
+        border-bottom: 1px solid var(--border);
+        padding: 0.5rem 0;
+    }
+    .weekly-payments td {
+        padding: 0.2rem 0;
+        border: 0;
+        white-space: normal;
+    }
+    .weekly-payments td::before {
+        content: attr(data-label) ' · ';
+        color: var(--muted-foreground);
+        font-size: 0.75rem;
+    }
+}
+
 .control {
     display: block;
     border: 1px solid var(--border);

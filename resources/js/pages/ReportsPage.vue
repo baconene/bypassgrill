@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { Head, router } from '@inertiajs/vue3'
 import { toast } from 'vue-sonner'
 import api from '@/utils/api'
@@ -600,6 +600,7 @@ const dashboardBillIds = ref<number[] | null>(null)
 const dashboardBills = computed(() => dashboardBillIds.value === null ? bills.value : bills.value.filter(b => dashboardBillIds.value!.includes(b.id)))
 const billForecast = ref<BillForecast | null>(null)
 const forecastMonths = ref(3)
+const billFormPanel = ref<HTMLElement | null>(null)
 const showBillForm = ref(false)
 const editingBill = ref<Bill | null>(null)
 const billForm = ref({
@@ -1169,6 +1170,7 @@ const openBillForm = (bill?: Bill) => {
         }
     }
     showBillForm.value = true
+    nextTick(() => billFormPanel.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
 }
 
 const closeBillForm = () => { showBillForm.value = false; editingBill.value = null }
@@ -1372,7 +1374,7 @@ onMounted(async () => {
 <template>
     <Head title="Reports" />
 
-    <div class="rpt-theme rpt-page space-y-5">
+    <div class="rpt-theme rpt-page space-y-5" :class="{ 'bills-report': tab === 'bills' }">
         <header class="rpt-heading">
             <div>
                 <p class="rpt-eyebrow"><span aria-hidden="true" />BYPASS GRILL / REPORTS</p>
@@ -1385,6 +1387,11 @@ onMounted(async () => {
             </div>
         </header>
 
+        <label v-if="tab === 'bills'" class="mobile-report-picker">Report
+            <select :value="tab" @change="switchTab(($event.target as HTMLSelectElement).value as Tab)">
+                <optgroup v-for="group in tabGroups" :key="group.label" :label="group.label"><option v-for="t in group.tabs" :key="t.key" :value="t.key">{{ t.label }}</option></optgroup>
+            </select>
+        </label>
         <!-- Grouped report navigation -->
         <nav class="rpt-nav" aria-label="Reports">
             <div v-for="group in tabGroups" :key="group.label" class="rpt-nav-group">
@@ -2423,7 +2430,8 @@ onMounted(async () => {
             <BillsForecastDashboard :revision="bills" @changed="loadBills" @filter="dashboardBillIds = $event" />
 
             <!-- Bills list -->
-            <div class="rounded-xl border bg-card shadow-sm overflow-hidden">
+            <details class="bill-management rounded-xl border bg-card shadow-sm overflow-hidden">
+                <summary class="cursor-pointer p-4 font-semibold">Manage bills · Add or edit payables</summary>
                 <div class="p-4 border-b flex items-center justify-between">
                     <h2 class="font-bold text-sm flex items-center gap-2"><CalendarDays class="h-4 w-4" /> Payables</h2>
                     <button @click="openBillForm()" class="flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-sm font-bold text-primary-foreground hover:bg-primary/90">
@@ -2432,7 +2440,7 @@ onMounted(async () => {
                 </div>
 
                 <!-- Add / Edit form -->
-                <div v-if="showBillForm" class="border-b bg-muted/20 p-4">
+                <div v-if="showBillForm" ref="billFormPanel" class="border-b bg-muted/20 p-4">
                     <p class="text-sm font-bold mb-3">{{ editingBill ? 'Edit Bill' : 'New Payable' }}</p>
 
                     <!-- Payment plan toggle (new bills only) -->
@@ -2535,34 +2543,34 @@ onMounted(async () => {
                         </thead>
                         <tbody class="divide-y">
                             <tr v-for="bill in dashboardBills" :key="bill.id" :class="['hover:bg-muted/20', !bill.is_active ? 'opacity-50' : '']">
-                                <td class="px-4 py-3">
+                                <td data-label="Bill / Payable" class="px-4 py-3">
                                     <p class="font-semibold">{{ bill.name }}</p>
                                     <p v-if="bill.description" class="text-xs text-muted-foreground truncate max-w-[200px]">{{ bill.description }}</p>
                                 </td>
-                                <td class="px-4 py-3">
+                                <td data-label="Category" class="px-4 py-3">
                                     <span v-if="bill.category" class="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">{{ bill.category }}</span>
                                     <span v-else class="text-muted-foreground">—</span>
                                 </td>
-                                <td class="px-4 py-3 text-right font-bold">{{ fmt(bill.amount) }}</td>
-                                <td class="px-4 py-3 text-muted-foreground text-xs">{{ frequencyLabel(bill.frequency) }}</td>
-                                <td class="px-4 py-3 font-medium">{{ bill.due_date }}</td>
-                                <td class="px-4 py-3">
+                                <td data-label="Amount" class="px-4 py-3 text-right font-bold">{{ fmt(bill.amount) }}</td>
+                                <td data-label="Frequency" class="px-4 py-3 text-muted-foreground text-xs">{{ frequencyLabel(bill.frequency) }}</td>
+                                <td data-label="Next Due" class="px-4 py-3 font-medium">{{ bill.due_date }}</td>
+                                <td data-label="Status" class="px-4 py-3">
                                     <span :class="['rounded-full px-2 py-0.5 text-xs font-semibold', billStatusBadge(bill.status)]">
                                         {{ billStatusLabel(bill.status) }}
                                     </span>
                                 </td>
-                                <td class="px-4 py-3 text-xs text-muted-foreground">{{ bill.last_paid_at ? fmtDatetime(bill.last_paid_at) : '—' }}</td>
-                                <td class="px-4 py-3">
+                                <td data-label="Last Paid" class="px-4 py-3 text-xs text-muted-foreground">{{ bill.last_paid_at ? fmtDatetime(bill.last_paid_at) : '—' }}</td>
+                                <td data-label="Actions" class="px-4 py-3">
                                     <div class="flex items-center gap-1 justify-center">
                                         <button v-if="bill.is_active && !bill.is_installment" @click="payBill(bill)" :disabled="billPaying === bill.id"
                                             class="rounded px-2.5 py-1 text-xs font-bold bg-green-600 text-white hover:bg-green-700 disabled:opacity-40 transition">
                                             {{ billPaying === bill.id ? '…' : 'Pay' }}
                                         </button>
-                                        <button @click="openBillForm(bill)"
+                                        <button :aria-label="'Edit ' + bill.name" @click="openBillForm(bill)"
                                             class="rounded p-1 text-muted-foreground hover:text-blue-600 hover:bg-blue-50 transition">
                                             <Pencil class="h-3.5 w-3.5" />
                                         </button>
-                                        <button @click="deleteBill(bill)" :disabled="billDeleting === bill.id"
+                                        <button :aria-label="'Delete ' + bill.name" @click="deleteBill(bill)" :disabled="billDeleting === bill.id"
                                             class="rounded p-1 text-muted-foreground hover:text-red-600 hover:bg-red-50 disabled:opacity-40 transition">
                                             <Trash2 class="h-3.5 w-3.5" />
                                         </button>
@@ -2577,7 +2585,7 @@ onMounted(async () => {
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </details>
 
         </template>
 
@@ -3166,6 +3174,21 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.mobile-report-picker { display: none; }
+@media (max-width: 639px) {
+    .bill-management table, .bill-management tbody, .bill-management tr, .bill-management td { display: block; width: 100%; }
+    .bill-management thead { display: none; }
+    .bill-management tr { padding: .75rem; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+    .bill-management td { padding: .25rem; text-align: left; overflow-wrap: anywhere; }
+    .bill-management td::before { content: attr(data-label); display: block; color: var(--muted-foreground); font-size: .7rem; }
+    .bill-management td:first-child, .bill-management td:last-child, .bill-management td[colspan] { grid-column: 1 / -1; }
+    .bill-management button { min-height: 44px; min-width: 44px; }
+    .bills-report .rpt-heading h1, .bills-report .rpt-intro, .bills-report .rpt-heading-actions, .bills-report .rpt-nav { display: none; }
+    .bills-report .rpt-heading { margin: 0; padding: 0; }
+    .mobile-report-picker { display: flex; align-items: center; gap: .75rem; font-size: .875rem; }
+    .mobile-report-picker select { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: .5rem; padding: .65rem; background: var(--background); font-size: 16px; }
+}
+
 /* Welcome-page palette. The tokens also restyle every Tailwind utility on this page and
    inside the Trends and Serving time tabs, which inherit them. Stays light like the dashboard. */
 .rpt-theme {
