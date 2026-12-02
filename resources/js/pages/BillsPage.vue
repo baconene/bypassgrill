@@ -84,7 +84,7 @@ interface BillsSummary {
     upcoming: number;
     count: number;
 }
-type Filter = 'all' | 'attention' | 'plans' | 'inactive';
+type Filter = 'all' | 'attention' | 'plans' | 'unpaid' | 'inactive';
 
 // ── State ──────────────────────────────────────────────────────────────────────
 const bills = ref<Bill[]>([]);
@@ -309,6 +309,21 @@ const dueSoonAmount = computed(() =>
     dueSoonBills.value.reduce((s, b) => s + nextAmount(b), 0),
 );
 
+// Bills you still owe on: active bills (installment plans with remaining installments, or any other active bill).
+// Settled bills are marked inactive, so they're excluded here.
+const unpaidBills = computed(() =>
+    bills.value.filter(
+        (b) => b.is_active && (!b.is_installment || leftTotal(b) > 0),
+    ),
+);
+// Total still owed now: remaining installments for plans, the current amount for other active bills.
+const outstandingTotal = computed(() =>
+    unpaidBills.value.reduce(
+        (s, b) => s + (b.is_installment ? leftTotal(b) : b.amount),
+        0,
+    ),
+);
+
 const filters = computed<{ key: Filter; label: string; count: number }[]>(
     () => [
         { key: 'all', label: 'All', count: bills.value.length },
@@ -321,6 +336,11 @@ const filters = computed<{ key: Filter; label: string; count: number }[]>(
             key: 'plans',
             label: 'Payment plans',
             count: bills.value.filter((b) => b.is_installment).length,
+        },
+        {
+            key: 'unpaid',
+            label: 'Unpaid',
+            count: unpaidBills.value.length,
         },
         {
             key: 'inactive',
@@ -337,6 +357,8 @@ const visibleBills = computed(() => {
             );
         case 'plans':
             return bills.value.filter((b) => b.is_installment);
+        case 'unpaid':
+            return unpaidBills.value;
         case 'inactive':
             return bills.value.filter((b) => !b.is_active);
         default:
@@ -762,6 +784,18 @@ onMounted(async () => {
                     dueSoonBills.length
                         ? fmt(dueSoonAmount)
                         : 'Clear week ahead'
+                }}</span>
+            </article>
+            <article
+                class="metric"
+                :class="{ 'metric-alert': outstandingTotal > 0 }"
+            >
+                <p>Unpaid balance</p>
+                <strong>{{ fmt(outstandingTotal) }}</strong>
+                <span>{{
+                    unpaidBills.length
+                        ? `${unpaidBills.length} bill${unpaidBills.length !== 1 ? 's' : ''} still owed`
+                        : 'All settled'
                 }}</span>
             </article>
         </section>
@@ -1742,7 +1776,7 @@ button:disabled {
 /* Metrics */
 .metric-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 14px;
     margin-bottom: 25px;
 }
