@@ -10,6 +10,7 @@ import {
     ArrowUp, ArrowDown, ChevronsUpDown, CalendarRange, Flame, Printer,
     Receipt, Scale, Timer, Maximize2, CloudSun,
 } from 'lucide-vue-next'
+import BillsForecastDashboard from '@/components/BillsForecastDashboard.vue'
 import PredictionsTab from '@/pages/reports/PredictionsTab.vue'
 import AnalyticsTab from '@/pages/reports/AnalyticsTab.vue'
 import ProductSalesDetail from '@/pages/reports/ProductSalesDetail.vue'
@@ -89,7 +90,7 @@ const tabGroups = [
     ] },
     { label: 'Money', tabs: [
         { key: 'pl' as Tab,    label: 'Profit & loss', icon: Scale,   hint: 'Revenue, costs and profit for any period, compared with the period before.' },
-        { key: 'bills' as Tab, label: 'Bills',         icon: Receipt, hint: 'Recurring bills and payment plans, with what is due next.' },
+        { key: 'bills' as Tab, label: 'Bills',         icon: Receipt, hint: 'Upcoming bills, installment commitments, and spending by category.' },
     ] },
     { label: 'Operations', tabs: [
         { key: 'inventory' as Tab, label: 'Inventory',    icon: Package, hint: 'Every stock movement: deliveries, usage, waste and counts.' },
@@ -595,6 +596,8 @@ const ftEditSaving = ref(false)
 
 // ── Bills / Payables ──────────────────────────────────────────────────────
 const bills = ref<Bill[]>([])
+const dashboardBillIds = ref<number[] | null>(null)
+const dashboardBills = computed(() => dashboardBillIds.value === null ? bills.value : bills.value.filter(b => dashboardBillIds.value!.includes(b.id)))
 const billForecast = ref<BillForecast | null>(null)
 const forecastMonths = ref(3)
 const showBillForm = ref(false)
@@ -1188,6 +1191,7 @@ const saveBill = async () => {
                 payload.installment_count = parseInt(billForm.value.installment_count)
             }
         }
+        if (editingBill.value?.is_installment) { delete payload.amount; delete payload.frequency; delete payload.due_date }
         if (editingBill.value) {
             await api.put(`/api/v1/bills/${editingBill.value.id}`, payload)
             toast.success('Bill updated.')
@@ -1376,7 +1380,7 @@ onMounted(async () => {
                 <p class="rpt-intro">{{ activeTabInfo.hint }}</p>
             </div>
             <div class="rpt-heading-actions">
-                <button class="rpt-ghost-btn" :disabled="!canExport" @click="exportCSV"><Download :size="15" aria-hidden="true" />Export CSV</button>
+                <button v-if="tab !== 'bills'" class="rpt-ghost-btn" :disabled="!canExport" @click="exportCSV"><Download :size="15" aria-hidden="true" />Export CSV</button>
                 <button class="rpt-ghost-btn" @click="printReport"><Printer :size="15" aria-hidden="true" />Print</button>
             </div>
         </header>
@@ -1406,7 +1410,7 @@ onMounted(async () => {
         <SalesInsightsTab v-if="tab === 'sales-insights'" :initial-date="selectedDate" />
 
         <!-- Filters bar -->
-        <div v-if="tab !== 'analytics' && tab !== 'serving' && tab !== 'sales-insights' && tab !== 'predictions'" class="rpt-filters">
+        <div v-if="tab !== 'bills' && tab !== 'analytics' && tab !== 'serving' && tab !== 'sales-insights' && tab !== 'predictions'" class="rpt-filters">
             <div v-if="tab === 'pl'" class="rpt-presets" role="group" aria-label="Quick periods">
                 <button v-for="p in plPresets" :key="p.key" :aria-pressed="plPreset === p.key" @click="setPlPreset(p.key)">{{ p.label }}</button>
             </div>
@@ -1536,19 +1540,6 @@ onMounted(async () => {
                         <span class="rpt-switch-track" aria-hidden="true"><span /></span>
                         <span>Compare<small>{{ plCompare ? 'With the period before' : 'Off' }}</small></span>
                     </label>
-                </template>
-
-                <!-- Bills forecast months -->
-                <template v-if="tab === 'bills'">
-                    <div><label for="rpt-forecastMonths" class="text-xs font-medium text-muted-foreground block mb-1">Forecast Period</label>
-                        <select id="rpt-forecastMonths" v-model.number="forecastMonths" class="rounded-lg border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
-                            <option :value="1">1 month</option>
-                            <option :value="2">2 months</option>
-                            <option :value="3">3 months</option>
-                            <option :value="6">6 months</option>
-                            <option :value="12">12 months</option>
-                        </select>
-                    </div>
                 </template>
 
                 <!-- Heatmap date range -->
@@ -2429,27 +2420,7 @@ onMounted(async () => {
 
         <!-- ── Bills / Payables ─────────────────────────────────────────────── -->
         <template v-if="tab === 'bills'">
-            <!-- Summary cards -->
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <div class="rounded-xl border bg-card p-4 shadow-sm">
-                    <p class="text-xs text-muted-foreground mb-1 flex items-center gap-1"><CalendarDays class="h-3 w-3" /> Monthly Exposure</p>
-                    <p class="text-xl font-black text-orange-600">{{ fmt(monthlySummary) }}</p>
-                    <p class="text-xs text-muted-foreground mt-0.5">est. per month</p>
-                </div>
-                <div class="rounded-xl border bg-card p-4 shadow-sm">
-                    <p class="text-xs text-muted-foreground mb-1">Annual Exposure</p>
-                    <p class="text-xl font-black">{{ fmt(monthlySummary * 12) }}</p>
-                    <p class="text-xs text-muted-foreground mt-0.5">est. per year</p>
-                </div>
-                <div :class="['rounded-xl border p-4 shadow-sm', overdueBills.length > 0 ? 'bg-red-50 border-red-200' : 'bg-card']">
-                    <p class="text-xs text-muted-foreground mb-1">Overdue</p>
-                    <p class="text-3xl font-black" :class="overdueBills.length > 0 ? 'text-red-600' : ''">{{ overdueBills.length }}</p>
-                </div>
-                <div :class="['rounded-xl border p-4 shadow-sm', dueSoonBills.length > 0 ? 'bg-yellow-50 border-yellow-200' : 'bg-card']">
-                    <p class="text-xs text-muted-foreground mb-1">Due Soon</p>
-                    <p class="text-3xl font-black" :class="dueSoonBills.length > 0 ? 'text-yellow-600' : ''">{{ dueSoonBills.length }}</p>
-                </div>
-            </div>
+            <BillsForecastDashboard :revision="bills" @changed="loadBills" @filter="dashboardBillIds = $event" />
 
             <!-- Bills list -->
             <div class="rounded-xl border bg-card shadow-sm overflow-hidden">
@@ -2488,14 +2459,14 @@ onMounted(async () => {
                             <label for="rpt-billForm-amount" class="text-xs font-medium text-muted-foreground block mb-1">
                                 {{ billForm.is_installment ? 'Total Amount (₱) *' : 'Amount (₱) *' }}
                             </label>
-                            <input id="rpt-billForm-amount" v-model="billForm.amount" type="number" min="0.01" step="0.01" placeholder="0.00"
+                            <input id="rpt-billForm-amount" :disabled="!!editingBill?.is_installment" v-model="billForm.amount" type="number" min="0.01" step="0.01" placeholder="0.00"
                                 class="w-full rounded-lg border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" />
                         </div>
                         <div>
                             <label for="rpt-billForm-frequency" class="text-xs font-medium text-muted-foreground block mb-1">
                                 {{ billForm.is_installment ? 'Interval Between Payments *' : 'Frequency *' }}
                             </label>
-                            <select id="rpt-billForm-frequency" v-model="billForm.frequency" class="w-full rounded-lg border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
+                            <select id="rpt-billForm-frequency" :disabled="!!editingBill?.is_installment" v-model="billForm.frequency" class="w-full rounded-lg border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary">
                                 <option v-if="!billForm.is_installment" value="one_time">One Time</option>
                                 <option value="daily">Daily</option>
                                 <option value="weekly">Weekly</option>
@@ -2519,7 +2490,7 @@ onMounted(async () => {
                             <label for="rpt-billForm-due_date" class="text-xs font-medium text-muted-foreground block mb-1">
                                 {{ billForm.is_installment ? 'First Payment Date *' : 'Next Due Date *' }}
                             </label>
-                            <input id="rpt-billForm-due_date" v-model="billForm.due_date" type="date"
+                            <input id="rpt-billForm-due_date" :disabled="!!editingBill?.is_installment" v-model="billForm.due_date" type="date"
                                 class="w-full rounded-lg border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary" />
                         </div>
                         <div>
@@ -2563,7 +2534,7 @@ onMounted(async () => {
                             </tr>
                         </thead>
                         <tbody class="divide-y">
-                            <tr v-for="bill in bills" :key="bill.id" :class="['hover:bg-muted/20', !bill.is_active ? 'opacity-50' : '']">
+                            <tr v-for="bill in dashboardBills" :key="bill.id" :class="['hover:bg-muted/20', !bill.is_active ? 'opacity-50' : '']">
                                 <td class="px-4 py-3">
                                     <p class="font-semibold">{{ bill.name }}</p>
                                     <p v-if="bill.description" class="text-xs text-muted-foreground truncate max-w-[200px]">{{ bill.description }}</p>
@@ -2583,7 +2554,7 @@ onMounted(async () => {
                                 <td class="px-4 py-3 text-xs text-muted-foreground">{{ bill.last_paid_at ? fmtDatetime(bill.last_paid_at) : '—' }}</td>
                                 <td class="px-4 py-3">
                                     <div class="flex items-center gap-1 justify-center">
-                                        <button v-if="bill.is_active" @click="payBill(bill)" :disabled="billPaying === bill.id"
+                                        <button v-if="bill.is_active && !bill.is_installment" @click="payBill(bill)" :disabled="billPaying === bill.id"
                                             class="rounded px-2.5 py-1 text-xs font-bold bg-green-600 text-white hover:bg-green-700 disabled:opacity-40 transition">
                                             {{ billPaying === bill.id ? '…' : 'Pay' }}
                                         </button>
@@ -2598,9 +2569,9 @@ onMounted(async () => {
                                     </div>
                                 </td>
                             </tr>
-                            <tr v-if="bills.length === 0 && !loading">
+                            <tr v-if="dashboardBills.length === 0 && !loading">
                                 <td colspan="8" class="px-4 py-10 text-center text-muted-foreground">
-                                    No bills tracked yet. Click <strong>Add Bill</strong> to start tracking payables.
+                                    No purchases match the selected filters. Clear filters above or click <strong>Add Bill</strong>.
                                 </td>
                             </tr>
                         </tbody>
@@ -2608,46 +2579,6 @@ onMounted(async () => {
                 </div>
             </div>
 
-            <!-- Forecast -->
-            <div v-if="billForecast && billForecast.entries.length > 0" class="rounded-xl border bg-card shadow-sm overflow-hidden">
-                <div class="p-4 border-b flex items-center justify-between">
-                    <h2 class="font-bold text-sm flex items-center gap-2">
-                        <TrendingDown class="h-4 w-4 text-orange-500" />
-                        Payment Forecast — Next {{ billForecast.months }} month{{ billForecast.months > 1 ? 's' : '' }}
-                    </h2>
-                    <p class="text-sm font-bold">Total: <span class="text-orange-600">{{ fmt(billForecast.total_forecast) }}</span></p>
-                </div>
-                <div class="p-4 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    <div v-for="(entries, month) in billForecast.by_month" :key="month" class="rounded-xl border overflow-hidden">
-                        <div class="px-4 py-2.5 bg-muted/40 border-b flex items-center justify-between">
-                            <p class="text-sm font-bold">
-                                {{ new Date(String(month) + '-02').toLocaleDateString('en-PH', { month: 'long', year: 'numeric' }) }}
-                            </p>
-                            <p class="text-sm font-bold text-orange-600">
-                                {{ fmt((entries as BillForecastEntry[]).reduce((s, e) => s + e.amount, 0)) }}
-                            </p>
-                        </div>
-                        <div class="divide-y">
-                            <div v-for="entry in (entries as BillForecastEntry[])" :key="entry.bill_id + entry.due_date"
-                                class="px-4 py-2.5 flex items-center justify-between gap-3">
-                                <div class="min-w-0">
-                                    <p class="text-sm font-medium truncate">{{ entry.name }}</p>
-                                    <p class="text-xs text-muted-foreground">Due {{ entry.due_date }}</p>
-                                </div>
-                                <div class="text-right shrink-0">
-                                    <p class="text-sm font-bold">{{ fmt(entry.amount) }}</p>
-                                    <span :class="['rounded-full px-1.5 py-0.5 text-xs font-semibold', billStatusBadge(entry.status)]">
-                                        {{ billStatusLabel(entry.status) }}
-                                    </span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            <div v-else-if="!loading && tab === 'bills' && bills.length === 0" class="rounded-xl border bg-card p-8 text-center shadow-sm text-muted-foreground text-sm">
-                Add bills above and click <strong>Generate</strong> to see the payment forecast.
-            </div>
         </template>
 
         <!-- ── Daily Sales ────────────────────────────────────────────────────── -->

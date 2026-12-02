@@ -170,6 +170,8 @@ Route::prefix('v1')->group(function () {
         Route::patch('/financial-transactions/{financialTransaction}', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'update']);
         Route::delete('/financial-transactions/{financialTransaction}', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'destroy']);
 
+        Route::get('/bills/dashboard', [\App\Http\Controllers\Api\V1\BillController::class, 'dashboard']);
+        Route::post('/bills/categories', [\App\Http\Controllers\Api\V1\BillController::class, 'categories']);
         Route::get('/bills/summary', [\App\Http\Controllers\Api\V1\BillController::class, 'summary']);
         Route::get('/bills/forecast', [\App\Http\Controllers\Api\V1\BillController::class, 'forecast']);
         Route::get('/bills', [\App\Http\Controllers\Api\V1\BillController::class, 'index']);
