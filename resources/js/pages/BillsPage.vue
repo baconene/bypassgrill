@@ -396,6 +396,51 @@ const filters = computed<{ key: Filter; label: string; count: number }[]>(
         },
     ],
 );
+// Totals for whatever is currently filtered, so the strip under the list follows the active filter.
+const visibleTotals = computed(() => {
+    let listed = 0;
+    let paid = 0;
+    let remaining = 0;
+    let dueThisPeriod = 0;
+    let dueDate: string | null = null;
+
+    for (const b of visibleBills.value) {
+        listed += b.amount;
+
+        if (b.is_installment) {
+            for (const i of b.installments) {
+                if (i.paid_at) {
+                    paid += i.amount;
+                } else {
+                    remaining += i.amount;
+
+                    if (inCurrentPeriod(i.due_date)) {
+                        dueThisPeriod += i.amount;
+
+                        if (!dueDate || i.due_date < dueDate) {
+                            dueDate = i.due_date;
+                        }
+                    }
+                }
+            }
+        } else if (b.is_active) {
+            remaining += b.amount;
+
+            if (inCurrentPeriod(b.due_date)) {
+                dueThisPeriod += b.amount;
+
+                if (b.due_date && (!dueDate || b.due_date < dueDate)) {
+                    dueDate = b.due_date;
+                }
+            }
+        } else {
+            paid += b.amount;
+        }
+    }
+
+    return { listed, paid, remaining, dueThisPeriod, dueDate };
+});
+
 const visibleBills = computed(() => {
     switch (filter.value) {
         case 'period':
@@ -1525,6 +1570,36 @@ onMounted(async () => {
                         </div>
                     </li>
                 </ul>
+
+                <dl
+                    v-if="!loading && visibleBills.length"
+                    class="bill-totals"
+                    aria-label="Totals for the filtered bills"
+                >
+                    <div class="bill-totals-lead">
+                        <dt>
+                            Due
+                            {{
+                                visibleTotals.dueDate
+                                    ? fmtShortDate(visibleTotals.dueDate)
+                                    : 'this period'
+                            }}
+                        </dt>
+                        <dd>{{ fmt(visibleTotals.dueThisPeriod) }}</dd>
+                    </div>
+                    <div>
+                        <dt>Listed total</dt>
+                        <dd>{{ fmt(visibleTotals.listed) }}</dd>
+                    </div>
+                    <div>
+                        <dt>Already paid</dt>
+                        <dd>{{ fmt(visibleTotals.paid) }}</dd>
+                    </div>
+                    <div>
+                        <dt>Remaining (incl. future)</dt>
+                        <dd>{{ fmt(visibleTotals.remaining) }}</dd>
+                    </div>
+                </dl>
             </section>
 
             <!-- ── Forecast ────────────────────────────────────────────── -->
@@ -2414,6 +2489,37 @@ button:disabled {
 }
 .period-note strong {
     color: #24231e;
+}
+.bill-totals {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+    padding-top: 16px;
+    border-top: 1px solid #e4ddcf;
+}
+.bill-totals div {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.bill-totals dt {
+    font-size: 11px;
+    color: #777268;
+}
+.bill-totals dd {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    color: #24231e;
+}
+.bill-totals-lead dd {
+    color: #c3441c;
+}
+@media (max-width: 640px) {
+    .bill-totals {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 .empty-state {
     display: flex;
