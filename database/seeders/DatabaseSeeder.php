@@ -20,6 +20,7 @@ class DatabaseSeeder extends Seeder
             SupplierSeeder::class,
             PaymentTenderSeeder::class,
             PageSectionSeeder::class,
+            ShopeeBillsSeeder::class,
         ]);
     }
 }

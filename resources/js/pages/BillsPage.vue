@@ -84,7 +84,7 @@ interface BillsSummary {
     upcoming: number;
     count: number;
 }
-type Filter = 'all' | 'attention' | 'plans' | 'unpaid' | 'inactive';
+type Filter = 'all' | 'period' | 'attention' | 'plans' | 'unpaid' | 'inactive';
 
 // ── State ──────────────────────────────────────────────────────────────────────
 const bills = ref<Bill[]>([]);
@@ -324,9 +324,56 @@ const outstandingTotal = computed(() =>
     ),
 );
 
+// Bills active in the current accounting period: a plan with an installment due this period, or any other bill
+// whose due date falls in it. Lets you see what's due and what you've paid this period.
+const periodYmd = computed<[string, string]>(() => {
+    const [s, e] = accountingPeriod.value;
+
+    return [ymd(s), ymd(e)];
+});
+const inCurrentPeriod = (date: string | null) => {
+    if (!date) {
+        return false;
+    }
+
+    const [s, e] = periodYmd.value;
+
+    return date >= s && date <= e;
+};
+const periodBills = computed(() =>
+    bills.value.filter((b) =>
+        b.is_installment
+            ? b.installments.some((i) => inCurrentPeriod(i.due_date))
+            : inCurrentPeriod(b.due_date),
+    ),
+);
+// Of this period's bills, what has been paid vs is still due within the period.
+const periodInstallments = computed(() =>
+    periodBills.value.flatMap((b) =>
+        b.is_installment
+            ? b.installments.filter((i) => inCurrentPeriod(i.due_date))
+            : [],
+    ),
+);
+const periodPaid = computed(() =>
+    sumAmounts(periodInstallments.value.filter((i) => i.paid_at)),
+);
+const periodTotal = computed(
+    () =>
+        sumAmounts(periodInstallments.value) +
+        periodBills.value
+            .filter((b) => !b.is_installment)
+            .reduce((s, b) => s + b.amount, 0),
+);
+
 const filters = computed<{ key: Filter; label: string; count: number }[]>(
     () => [
         { key: 'all', label: 'All', count: bills.value.length },
+        {
+            key: 'period',
+            label: 'This period',
+            count: periodBills.value.length,
+        },
         {
             key: 'attention',
             label: 'Needs attention',
@@ -351,6 +398,8 @@ const filters = computed<{ key: Filter; label: string; count: number }[]>(
 );
 const visibleBills = computed(() => {
     switch (filter.value) {
+        case 'period':
+            return periodBills.value;
         case 'attention':
             return bills.value.filter((b) =>
                 ['overdue', 'due_today', 'upcoming'].includes(b.status),
@@ -1040,6 +1089,15 @@ onMounted(async () => {
                         {{ f.label }}<span>{{ f.count }}</span>
                     </button>
                 </div>
+
+                <p
+                    v-if="filter === 'period' && !loading && periodBills.length"
+                    class="period-note"
+                >
+                    {{ periodLabel }} · Paid
+                    <strong>{{ fmt(periodPaid) }}</strong> of
+                    <strong>{{ fmt(periodTotal) }}</strong> due this period
+                </p>
 
                 <p v-if="loading" class="muted-state" role="status">
                     Loading bills…
@@ -2345,6 +2403,17 @@ button:disabled {
     font-size: 12px;
     color: #777268;
     text-align: center;
+}
+.period-note {
+    margin: 4px 0 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #f1ece0;
+    font-size: 12px;
+    color: #4a463d;
+}
+.period-note strong {
+    color: #24231e;
 }
 .empty-state {
     display: flex;
