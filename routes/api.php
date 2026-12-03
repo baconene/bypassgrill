@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\V1\BakesDailySalesController;
 use App\Services\StoreWeather;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -15,6 +16,10 @@ use App\Http\Controllers\Api\V1\HrisController;
 Route::middleware('auth')->get('/user', function (Request $request) {
     return $request->user();
 });
+
+Route::get('/v1/bakes/daily-sales', BakesDailySalesController::class)
+    ->middleware('throttle:20,1')
+    ->name('api.bakes.daily-sales');
 
 Route::prefix('v1/mobile-pos')->group(function () {
     Route::post('/login', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'login']);

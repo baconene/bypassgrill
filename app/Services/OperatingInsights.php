@@ -469,6 +469,12 @@ class OperatingInsights
         ];
     }
 
+    /** Daily totals use the same payment ledger rules as the production forecast. */
+    public function dailyNetSales(CarbonImmutable $from, CarbonImmutable $until): array
+    {
+        return $this->sales($until, $from);
+    }
+
     private function sales(CarbonImmutable $until, ?CarbonImmutable $from = null): array
     {
         return DB::table('financial_transactions')->where('type', 'payment')

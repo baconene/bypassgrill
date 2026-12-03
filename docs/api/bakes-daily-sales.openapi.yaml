@@ -1,0 +1,73 @@
+openapi: 3.1.0
+info:
+  title: Bypass Grill private daily sales
+  version: 1.0.0
+paths:
+  /api/v1/bakes/daily-sales:
+    get:
+      operationId: bakesDailySales
+      summary: Read daily net sales totals from completed Manila dates
+      description: >
+        Dates are inclusive and limited to 366 calendar days. Days with no
+        payment ledger entries are omitted, not treated as zero sales or
+        marked closed. Refunds follow the POS payment ledger's transaction date.
+        These are current totals, not point-in-time historical snapshots.
+      security:
+        - bakesToken: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: true
+          schema: {type: string, format: date}
+      responses:
+        '200':
+          description: Daily payment totals in ascending date order
+          headers:
+            Cache-Control:
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, currency, timezone, days]
+                additionalProperties: false
+                properties:
+                  from: {type: string, format: date}
+                  to: {type: string, format: date}
+                  currency: {const: PHP}
+                  timezone: {const: Asia/Manila}
+                  days:
+                    type: array
+                    maxItems: 366
+                    items:
+                      type: object
+                      required: [date, net_sales_centavos, positive_payments]
+                      additionalProperties: false
+                      properties:
+                        date: {type: string, format: date}
+                        net_sales_centavos: {type: integer}
+                        positive_payments: {type: integer, minimum: 0}
+              example:
+                from: '2026-11-27'
+                to: '2026-11-29'
+                currency: PHP
+                timezone: Asia/Manila
+                days:
+                  - date: '2026-11-27'
+                    net_sales_centavos: 125000
+                    positive_payments: 12
+        '401':
+          description: Missing or invalid bearer token, or access disabled
+        '422':
+          description: Invalid, reversed, incomplete, or overly large date range
+        '429':
+          description: Too many requests
+components:
+  securitySchemes:
+    bakesToken:
+      type: http
+      scheme: bearer
