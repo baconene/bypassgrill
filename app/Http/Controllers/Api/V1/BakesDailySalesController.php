@@ -7,10 +7,17 @@ use App\Services\StoreWeather;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\Validator;
 
 class BakesDailySalesController
 {
+    private const SHARE_HEADERS = [
+        'Cache-Control' => 'private, no-store',
+        'Referrer-Policy' => 'no-referrer',
+        'X-Robots-Tag' => 'noindex, nofollow',
+    ];
+
     public function __invoke(Request $request, OperatingInsights $insights): JsonResponse
     {
         $token = $request->bearerToken();
@@ -25,9 +32,44 @@ class BakesDailySalesController
             ]);
         }
 
+        return $this->dailySales($request->query(), $insights);
+    }
+
+    public function createShare(Request $request): JsonResponse
+    {
+        $data = $this->dateRange($request->only('from', 'to'));
+        if ($data instanceof JsonResponse) {
+            return $data;
+        }
+
+        $origin = rtrim((string) config('app.url'), '/');
+        if (! app()->environment(['local', 'testing']) && parse_url($origin, PHP_URL_SCHEME) !== 'https') {
+            return response()->json(['message' => 'A secure share URL is unavailable.'], 503, self::SHARE_HEADERS);
+        }
+
+        $expires = now()->addHour();
+        $path = URL::temporarySignedRoute('api.bakes.shared-daily-sales', $expires, $data, absolute: false);
+
+        return response()->json([
+            'url' => $origin.$path,
+            'expires_at' => $expires->toIso8601String(),
+        ], 201, self::SHARE_HEADERS);
+    }
+
+    public function shared(Request $request, OperatingInsights $insights): JsonResponse
+    {
+        if (! URL::hasValidSignature($request, absolute: false) || ! $request->query('expires')) {
+            return response()->json(['message' => 'Not found.'], 404, self::SHARE_HEADERS);
+        }
+
+        return $this->dailySales($request->query(), $insights, self::SHARE_HEADERS);
+    }
+
+    private function dateRange(array $input, array $headers = ['Cache-Control' => 'private, no-store']): array|JsonResponse
+    {
         $zone = StoreWeather::TIMEZONE;
         $today = CarbonImmutable::today($zone);
-        $validator = Validator::make($request->query(), [
+        $validator = Validator::make($input, [
             'from' => ['bail', 'required', 'date_format:Y-m-d'],
             'to' => ['bail', 'required', 'date_format:Y-m-d', 'after_or_equal:from', 'before:'.$today->toDateString()],
         ]);
@@ -49,10 +91,23 @@ class BakesDailySalesController
             return response()->json([
                 'message' => 'Invalid date range.',
                 'errors' => $validator->errors(),
-            ], 422, ['Cache-Control' => 'private, no-store']);
+            ], 422, $headers);
         }
 
-        $data = $validator->validated();
+        return $validator->validated();
+    }
+
+    private function dailySales(
+        array $input,
+        OperatingInsights $insights,
+        array $headers = ['Cache-Control' => 'private, no-store'],
+    ): JsonResponse {
+        $data = $this->dateRange($input, $headers);
+        if ($data instanceof JsonResponse) {
+            return $data;
+        }
+
+        $zone = StoreWeather::TIMEZONE;
         $from = CarbonImmutable::parse($data['from'], $zone)->startOfDay();
         $to = CarbonImmutable::parse($data['to'], $zone)->startOfDay();
         $sales = $insights->dailyNetSales($from, $to->addDay());
@@ -73,6 +128,6 @@ class BakesDailySalesController
             'currency' => 'PHP',
             'timezone' => $zone,
             'days' => $days,
-        ], 200, ['Cache-Control' => 'private, no-store']);
+        ], 200, $headers);
     }
 }

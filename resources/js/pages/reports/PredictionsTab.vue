@@ -32,6 +32,39 @@ const loadError = ref(false);
 const running = ref(false);
 const exporting = ref(false);
 const replayStatus = ref('');
+const shareFrom = ref('');
+const shareTo = ref('');
+const shareUrl = ref('');
+const shareStatus = ref('');
+const sharing = ref(false);
+watch([shareFrom, shareTo], () => {
+    shareUrl.value = '';
+    shareStatus.value = '';
+});
+async function createSalesLink() {
+    sharing.value = true;
+    shareUrl.value = '';
+    shareStatus.value = '';
+    try {
+        const { data } = await api.post<{ url: string }>('/reports/daily-sales/share', {
+            from: shareFrom.value, to: shareTo.value,
+        });
+        shareUrl.value = data.url;
+        shareStatus.value = 'Link created. It expires in one hour.';
+    } catch {
+        shareStatus.value = 'Could not create a link. Use an inclusive range of up to 366 completed dates.';
+    } finally {
+        sharing.value = false;
+    }
+}
+async function copySalesLink() {
+    try {
+        await navigator.clipboard.writeText(shareUrl.value);
+        shareStatus.value = 'Link copied. Share it only with your intended recipient.';
+    } catch {
+        shareStatus.value = 'Select the URL and copy it manually.';
+    }
+}
 const pesos = new Intl.NumberFormat('en-PH', { style: 'currency', currency: 'PHP' });
 const money = (value: number | null) => value === null ? '—' : pesos.format(value);
 const monthDay = new Intl.DateTimeFormat('en-PH', { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -195,6 +228,28 @@ function trace(name: 'estimate' | 'actual') {
             <p v-if="type === 'replay' && report?.can_run_replay && replayComplete && !running" class="mt-1 text-xs text-muted-foreground">
                 Rebuilds the replay from the sales recorded now. Takes up to a minute.</p>
             <p v-if="replayStatus" role="status" class="mt-1 text-sm">{{ replayStatus }}</p>
+            <details v-if="report?.can_run_replay" class="mt-3 rounded border p-3">
+                <summary class="cursor-pointer text-sm font-semibold">Share daily net sales</summary>
+                <p class="mt-2 text-xs text-muted-foreground">Anyone with the link can see the daily totals for the selected dates for one hour. It does not show orders or customer details.</p>
+                <form class="mt-2 flex flex-wrap items-end gap-2" @submit.prevent="createSalesLink">
+                    <label class="grid gap-1 text-xs font-semibold">From
+                        <input v-model="shareFrom" type="date" required :disabled="sharing" class="min-h-11 rounded border bg-background px-2 text-sm" />
+                    </label>
+                    <label class="grid gap-1 text-xs font-semibold">To
+                        <input v-model="shareTo" type="date" required :min="shareFrom || undefined" :disabled="sharing" class="min-h-11 rounded border bg-background px-2 text-sm" />
+                    </label>
+                    <button type="submit" :disabled="sharing" class="min-h-11 rounded border px-3 text-sm font-semibold disabled:opacity-60">
+                        {{ sharing ? 'Creating…' : 'Create 1-hour link' }}
+                    </button>
+                </form>
+                <div v-if="shareUrl" class="mt-2 flex flex-wrap items-end gap-2">
+                    <label class="grid min-w-0 flex-1 gap-1 text-xs font-semibold">Sales link
+                        <input :value="shareUrl" readonly class="min-h-11 min-w-0 rounded border bg-background px-2 text-sm" />
+                    </label>
+                    <button type="button" class="min-h-11 rounded border px-3 text-sm" @click="copySalesLink">Copy link</button>
+                </div>
+                <p v-if="shareStatus" role="status" class="mt-2 text-sm">{{ shareStatus }}</p>
+            </details>
         </div>
 
         <template v-if="report">

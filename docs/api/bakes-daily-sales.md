@@ -27,3 +27,22 @@ account for when ledger entries were recorded, using the existing replay flow.
 
 Run `php artisan test --filter=BakesDailySalesTest` against the testing
 database to verify the route without live data or production credentials.
+
+## Share a fixed date range without a client token
+
+In **Reports → Predictions**, a signed-in admin can enter the completed Manila
+date range and select **Create 1-hour link**. Copy the URL only to the intended
+recipient. Anyone holding it can read **only those dates** until it expires; it
+does not grant access to other reports, orders, or customer details. Treat the
+URL as confidential and do not put it on a public page.
+
+The creation endpoint is `POST /reports/daily-sales/share` and requires an
+authenticated admin web session and CSRF protection. It takes JSON
+`{"from":"YYYY-MM-DD","to":"YYYY-MM-DD"}` and returns `201` with
+`url` and `expires_at`. The returned URL targets
+`GET /api/v1/bakes/shared-daily-sales` and needs no cookie or bearer token.
+It returns the same aggregate schema as the original endpoint; changes to
+any part of the signed query or an expired signature return `404`.
+Links are stateless and cannot be revoked individually; they expire one hour
+after issuance. Production requires an HTTPS `APP_URL`. Avoid logging full
+share URLs, including their query strings, in access logs or analytics.

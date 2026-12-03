@@ -21,6 +21,10 @@ Route::get('/v1/bakes/daily-sales', BakesDailySalesController::class)
     ->middleware('throttle:20,1')
     ->name('api.bakes.daily-sales');
 
+Route::get('/v1/bakes/shared-daily-sales', [BakesDailySalesController::class, 'shared'])
+    ->middleware('throttle:20,1')
+    ->name('api.bakes.shared-daily-sales');
+
 Route::prefix('v1/mobile-pos')->group(function () {
     Route::post('/login', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'login']);
     Route::get('/bootstrap', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'bootstrap']);

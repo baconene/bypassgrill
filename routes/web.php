@@ -57,6 +57,10 @@ Route::get('menu/{id}', [MenuController::class, 'show'])
     ->name('menu.show');
 
 Route::middleware(['auth', 'verified'])->group(function () {
+    Route::post('/reports/daily-sales/share', [\App\Http\Controllers\Api\V1\BakesDailySalesController::class, 'createShare'])
+        ->middleware(['role:admin', 'throttle:10,1'])
+        ->name('reports.daily-sales.share');
+
     Route::inertia('deposit-control', 'DepositControlPage')
         ->name('deposit-control.index')->middleware('role:cashier|admin|auditor');
     Route::inertia('deposit-control/history', 'DepositControlPage', ['historyView' => true])

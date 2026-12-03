@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Bypass Grill private daily sales
-  version: 1.0.0
+  version: 1.1.0
 paths:
   /api/v1/bakes/daily-sales:
     get:
@@ -66,8 +66,90 @@ paths:
           description: Invalid, reversed, incomplete, or overly large date range
         '429':
           description: Too many requests
+  /reports/daily-sales/share:
+    post:
+      operationId: createBakesDailySalesShare
+      summary: Issue a one-hour share link for a fixed sales date range
+      description: Requires a signed-in POS admin and the web CSRF token.
+      security:
+        - posSession: []
+      parameters:
+        - name: X-XSRF-TOKEN
+          in: header
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to]
+              properties:
+                from: {type: string, format: date}
+                to: {type: string, format: date}
+      responses:
+        '201':
+          description: Copy the complete URL only to the intended recipient.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, expires_at]
+                properties:
+                  url: {type: string, format: uri}
+                  expires_at: {type: string, format: date-time}
+        '401':
+          description: No sign-in session
+        '403':
+          description: Account is not permitted to create a share link
+        '419':
+          description: CSRF validation failed
+        '422':
+          description: Invalid, reversed, incomplete, or overly large date range
+        '429':
+          description: Too many requests
+        '503':
+          description: A secure URL could not be configured
+  /api/v1/bakes/shared-daily-sales:
+    get:
+      operationId: readBakesDailySalesShare
+      summary: Read the fixed-range aggregate from a complete share link
+      description: Use the URL exactly as issued; no sign-in or Authorization header is needed.
+      security:
+        - shareSignature: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: to
+          in: query
+          required: true
+          schema: {type: string, format: date}
+        - name: expires
+          in: query
+          required: true
+          schema: {type: integer}
+      responses:
+        '200':
+          $ref: '#/paths/~1api~1v1~1bakes~1daily-sales/get/responses/200'
+        '404':
+          description: Missing, changed, or expired share URL
+        '429':
+          description: Too many requests
 components:
   securitySchemes:
+    posSession:
+      type: apiKey
+      in: cookie
+      name: the-boys-session
+      description: Laravel session cookie; the configured cookie name may vary.
+    shareSignature:
+      type: apiKey
+      in: query
+      name: signature
+      description: Included in the one-hour share URL; never construct it independently.
     bakesToken:
       type: http
       scheme: bearer
