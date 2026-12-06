@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ChevronRight, RefreshCw } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import api from '@/utils/api';
 
@@ -184,7 +185,9 @@ const showLabel = (i: number) =>
                         :max="manilaDate"
                         required
                 /></label>
-                <button type="submit" :disabled="loading">Update</button>
+                <button type="submit" :disabled="loading">
+                    <RefreshCw :size="14" aria-hidden="true" />Update
+                </button>
             </form>
         </header>
 
@@ -198,13 +201,21 @@ const showLabel = (i: number) =>
                 {{ fullDate.format(date(range.end)) }}
             </p>
             <dl class="weekly-cards">
-                <div>
+                <div
+                    :class="
+                        report.totals.net < 0
+                            ? 'deficit-card'
+                            : report.totals.net > 0
+                              ? 'surplus-card'
+                              : ''
+                    "
+                >
                     <dt>Net cash change</dt>
                     <dd :class="report.totals.net < 0 ? 'loss' : ''">
                         {{ money(report.totals.net, true) }}
                     </dd>
                 </div>
-                <div>
+                <div class="balance-card">
                     <dt>Ending balance</dt>
                     <dd>{{ money(report.totals.closing) }}</dd>
                     <small>From {{ money(report.totals.opening) }}</small>
@@ -225,7 +236,7 @@ const showLabel = (i: number) =>
                     <svg
                         viewBox="0 0 624 176"
                         role="img"
-                        aria-label="Weekly net cash changes. Exact values are in the weekly table."
+                        aria-label="Weekly net cash changes. Exact values are in the weekly breakdown."
                     >
                         <g v-for="tick in [maxNet, 0, -maxNet]" :key="tick">
                             <line
@@ -283,7 +294,7 @@ const showLabel = (i: number) =>
                     <svg
                         viewBox="0 0 624 176"
                         role="img"
-                        aria-label="Weekly ending balances. Exact values are in the weekly table."
+                        aria-label="Weekly ending balances. Exact values are in the weekly breakdown."
                     >
                         <g v-for="tick in balanceTicks" :key="tick">
                             <line
@@ -400,6 +411,51 @@ const showLabel = (i: number) =>
                 </table>
             </div>
 
+            <ul class="mobile-weeks" aria-label="Weekly cash flow breakdown">
+                <li v-for="row in rows" :key="row.start">
+                    <details>
+                        <summary>
+                            <span
+                                ><strong>{{ label(row) }}</strong
+                                ><small v-if="row.partial"
+                                    >Partial week</small
+                                ></span
+                            >
+                            <span class="summary-right">
+                                <strong
+                                    :class="row.net < 0 ? 'loss' : 'gain'"
+                                    >{{ money(row.net, true) }}</strong
+                                >
+                                <small>Net change</small>
+                            </span>
+                            <ChevronRight
+                                :size="16"
+                                class="disclosure-icon"
+                                aria-hidden="true"
+                            />
+                            <span class="summary-balance"
+                                >Ending balance
+                                <strong>{{ money(row.closing) }}</strong></span
+                            >
+                        </summary>
+                        <dl class="mobile-amounts">
+                            <dt>Opening balance</dt>
+                            <dd>{{ money(row.opening) }}</dd>
+                            <dt>Money in</dt>
+                            <dd>{{ money(row.money_in) }}</dd>
+                            <template v-if="row.income_adjustments"
+                                ><dt>Other inflow included</dt>
+                                <dd>
+                                    {{ money(row.income_adjustments) }}
+                                </dd></template
+                            >
+                            <dt>Money out</dt>
+                            <dd>{{ money(row.money_out) }}</dd>
+                        </dl>
+                    </details>
+                </li>
+            </ul>
+
             <p v-if="report.totals.flagged_adjustments > 0" class="notice">
                 {{ money(report.totals.flagged_adjustments) }} of recorded
                 adjustments look like transfers. They remain in the balance as
@@ -416,166 +472,236 @@ const showLabel = (i: number) =>
 </template>
 
 <style scoped>
+/* FinancialPage defines these page-scoped tokens, independent of app dark mode. */
 .weekly {
-    border: 1px solid var(--border);
-    border-radius: 1rem;
-    background: var(--card);
-    padding: clamp(0.85rem, 2vw, 1.4rem);
     min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    color-scheme: light;
+    padding: 20px;
+}
+.weekly :focus-visible {
+    outline: 2px solid var(--orange-deep);
+    outline-offset: 2px;
 }
 .weekly-head {
     display: flex;
     align-items: flex-end;
     flex-wrap: wrap;
     justify-content: space-between;
-    gap: 1rem;
+    gap: 8px 14px;
+    margin-bottom: 16px;
 }
 .weekly h2 {
-    font-size: 1.4rem;
-    font-weight: 720;
-    margin: 0.2rem 0;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.4px;
 }
-.weekly p,
-.weekly small,
-.weekly dt {
-    color: var(--muted-foreground);
+.weekly-head p:not(.eyebrow),
+.range,
+.notice {
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--muted);
 }
 .eyebrow {
-    font-size: 0.7rem;
-    font-weight: 700;
-    letter-spacing: 0.1em;
+    margin-bottom: 5px;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: 1.6px;
+    color: var(--orange-deep);
 }
 .weekly-filters {
     display: flex;
     align-items: flex-end;
-    gap: 0.5rem;
+    gap: 8px;
     flex-wrap: wrap;
+    max-width: 100%;
 }
 .weekly-filters label {
     display: grid;
-    gap: 0.2rem;
-    font-size: 0.82rem;
-    font-weight: 600;
+    gap: 4px;
+    min-width: 0;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
 }
 .weekly-filters input,
 .weekly-filters button {
-    border: 1px solid var(--border);
-    border-radius: 0.4rem;
-    padding: 0.4rem 0.55rem;
-    min-height: 2.4rem;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 8px 10px;
+    min-height: 42px;
+    max-width: 100%;
+    color: var(--ink);
+    background: var(--cream);
+    font-family: inherit;
 }
 .weekly-filters button {
-    background: var(--primary);
-    color: var(--primary-foreground);
-    font-weight: 650;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding-inline: 16px;
+    background: var(--orange-deep);
+    border-color: var(--orange-deep);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 800;
+}
+.weekly-filters button:hover:not(:disabled) {
+    background: var(--out);
 }
 .weekly-filters button:disabled {
     opacity: 0.65;
 }
 .range,
 .notice {
-    margin-top: 0.9rem;
-    font-size: 0.86rem;
+    margin-top: 12px;
 }
 .notice {
-    border-inline-start: 3px solid currentColor;
-    background: var(--muted);
-    padding: 0.55rem 0.7rem;
+    border: 1px solid var(--line);
+    border-inline-start: 3px solid var(--orange);
+    border-radius: 4px;
+    background: var(--cream);
+    padding: 9px 12px;
 }
 .weekly-cards {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
-    gap: 0.65rem;
-    margin: 0.7rem 0;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin: 10px 0;
 }
 .weekly-cards > div {
     min-width: 0;
-    background: var(--muted);
-    border-radius: 0.6rem;
-    padding: 0.65rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 18px;
+    background: var(--paper);
 }
-.weekly-cards dt,
+.weekly-cards dt {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+}
 .weekly-cards small {
-    font-size: 0.8rem;
+    display: block;
+    font-size: 10px;
+    color: var(--muted);
 }
 .weekly-cards dd {
-    font-size: clamp(1.15rem, 2.1vw, 1.65rem);
-    font-weight: 720;
+    margin: 8px 0 4px;
+    color: var(--ink);
+    font-size: clamp(19px, 2.2vw, 28px);
+    line-height: 1.2;
+    font-weight: 800;
+    letter-spacing: -0.65px;
+    overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
+}
+.weekly-cards .balance-card {
+    background: var(--ink);
+    border-color: var(--ink);
+}
+.balance-card dt,
+.balance-card small {
+    color: #c3bfb3;
+}
+.balance-card dd {
+    color: var(--cream);
+}
+.weekly-cards .surplus-card {
+    background: #eef4ea;
+    border-color: #b9cfae;
+}
+.weekly-cards .deficit-card {
+    background: #fbe9e4;
+    border-color: #edc4b7;
+}
+.surplus-card dd,
+.gain {
+    color: var(--in);
+}
+.weekly .loss {
+    color: var(--out);
 }
 .weekly-charts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-    gap: 1rem;
-    margin: 1.1rem 0;
+    gap: 12px;
+    margin: 16px 0;
 }
 .weekly-charts figure {
     min-width: 0;
-    border: 1px solid var(--border);
-    border-radius: 0.65rem;
-    padding: 0.65rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--paper);
+    padding: 12px;
 }
 .weekly-charts figcaption {
-    font-weight: 700;
+    font-size: 14px;
+    font-weight: 800;
 }
 .weekly-charts small,
 td small,
-th small {
+th small,
+.mobile-weeks small {
     display: block;
+    color: var(--muted);
     font-weight: 400;
-    font-size: 0.78rem;
+    font-size: 11px;
 }
 .weekly svg {
-    width: 100%;
     height: auto;
+}
+.weekly-charts svg {
+    width: 100%;
 }
 .axis,
 .baseline {
-    stroke: var(--muted-foreground);
+    stroke: var(--muted);
     stroke-width: 1;
 }
 .gridline {
-    stroke: var(--border);
+    stroke: var(--line-soft);
 }
 .baseline {
     stroke-dasharray: 5 4;
 }
 .tick {
-    fill: var(--muted-foreground);
-    font-size: 12px;
+    fill: var(--muted);
+    font-size: 13px;
 }
-.positive-bar,
-.balance-dot {
-    fill: #3b82f6;
+.positive-bar {
+    fill: var(--in);
 }
 .negative-bar {
-    fill: #ef4444;
+    fill: var(--out);
+}
+.balance-dot {
+    fill: var(--orange-deep);
 }
 .balance-line {
     fill: none;
-    stroke: #3b82f6;
+    stroke: var(--orange-deep);
     stroke-width: 2.5;
-}
-.loss {
-    color: var(--destructive);
-}
-.gain {
-    color: var(--foreground);
 }
 .table-scroll {
     overflow-x: auto;
-    margin-top: 0.8rem;
+    margin-top: 12px;
 }
 table {
     border-collapse: collapse;
     width: 100%;
-    font-size: 0.875rem;
+    font-size: 13px;
     font-variant-numeric: tabular-nums;
 }
 th,
 td {
-    border-bottom: 1px solid var(--border);
-    padding: 0.5rem;
+    border-bottom: 1px solid var(--line-soft);
+    padding: 10px;
     text-align: right;
     white-space: nowrap;
 }
@@ -583,6 +709,106 @@ th:first-child {
     text-align: left;
 }
 thead {
-    background: var(--muted);
+    background: var(--cream);
+    font-size: 11px;
+    color: var(--muted);
+}
+tbody tr:hover {
+    background: var(--cream);
+}
+.mobile-weeks {
+    display: none;
+}
+@media (max-width: 767px) {
+    .table-scroll {
+        display: none;
+    }
+    .mobile-weeks {
+        display: block;
+        margin-top: 14px;
+        list-style: none;
+        padding: 0;
+    }
+    .mobile-weeks li {
+        border-top: 1px solid var(--line-soft);
+    }
+    .mobile-weeks summary {
+        cursor: pointer;
+        display: grid;
+        grid-template-columns: 1fr auto auto;
+        gap: 4px 8px;
+        align-items: start;
+        padding: 11px 2px;
+        list-style: none;
+        font-size: 13px;
+    }
+    .mobile-weeks summary::-webkit-details-marker {
+        display: none;
+    }
+    .summary-right {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+    .disclosure-icon {
+        color: var(--orange-deep);
+    }
+    details[open] .disclosure-icon {
+        transform: rotate(90deg);
+    }
+    .summary-balance {
+        grid-column: 1 / -1;
+        font-size: 11px;
+        color: var(--muted);
+    }
+    .summary-balance strong {
+        color: var(--ink);
+    }
+    .mobile-amounts {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 6px 12px;
+        border-radius: 4px;
+        background: var(--cream);
+        margin: 0 0 10px;
+        padding: 8px;
+        font-size: 12px;
+    }
+    .mobile-amounts dd {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+    .mobile-amounts dt {
+        color: var(--muted);
+    }
+}
+@media (max-width: 540px) {
+    .weekly {
+        padding: 16px;
+    }
+    .weekly-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+    .weekly-cards > div {
+        padding: 12px;
+    }
+    .weekly-cards > div:last-child {
+        grid-column: 1 / -1;
+    }
+    .weekly-filters {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+    }
+    .weekly-filters input {
+        min-width: 0;
+        width: 100%;
+    }
+    .weekly-filters button {
+        grid-column: 1 / -1;
+    }
+    .weekly-charts figure {
+        padding: 8px;
+    }
 }
 </style>

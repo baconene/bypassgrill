@@ -1123,7 +1123,10 @@ onBeforeUnmount(() => {
 <template>
     <Head title="Financial" />
 
-    <div class="fin-theme fin-page">
+    <div
+        class="fin-theme fin-page"
+        :class="{ 'is-performance': activeTab === 'performance' }"
+    >
         <!-- ── Heading ──────────────────────────────────────────────────────── -->
         <header class="fin-heading">
             <div>
@@ -2296,7 +2299,11 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- Mobile: always-reachable record button -->
-    <button class="fin-theme fin-fab" @click="openNewEntry()">
+    <button
+        v-if="activeTab !== 'performance'"
+        class="fin-theme fin-fab"
+        @click="openNewEntry()"
+    >
         <Plus :size="18" aria-hidden="true" />Record entry
     </button>
 
@@ -3926,6 +3933,9 @@ onBeforeUnmount(() => {
     }
     .fin-heading-actions .fin-primary-btn {
         display: none;
+    }
+    .is-performance .fin-heading-actions .fin-primary-btn {
+        display: inline-flex;
     }
 }
 @media (max-width: 540px) {
