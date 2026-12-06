@@ -280,6 +280,103 @@ class FinancialTransactionController extends Controller {
         ]);
     }
 
+    public function weeklyCashFlow(Request $request): JsonResponse
+    {
+        $this->checkReports();
+
+        $data = $request->validate([
+            'start_date' => 'required|date_format:Y-m-d',
+            'end_date' => 'required|date_format:Y-m-d|after_or_equal:start_date|before_or_equal:today',
+        ]);
+        $start = Carbon::parse($data['start_date'])->startOfDay();
+        $end = Carbon::parse($data['end_date'])->startOfDay();
+        if ($start->diffInDays($end) > 365) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'end_date' => 'Choose a date range of no more than 366 days.',
+            ]);
+        }
+
+        $includeAssets = $request->boolean('include_asset_deductions', true);
+        $base = fn () => FinancialTransaction::query()
+            ->where('type', '!=', 'order')
+            ->when(! $includeAssets, fn ($q) => $q->where('type', '!=', 'asset_deduction'));
+
+        $cents = static fn ($amount): int => (int) round((float) $amount * 100);
+        $opening = $balance = $cents($base()
+            ->where('transacted_at', '<', $start)
+            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as bal")
+            ->value('bal'));
+
+        // Preserve the actual ledger balance. Flag legacy descriptions for review;
+        // a description alone cannot establish that both transfer legs were posted.
+        $daily = $base()
+            ->where('transacted_at', '>=', $start)
+            ->where('transacted_at', '<', $end->copy()->addDay())
+            ->selectRaw("DATE(transacted_at) as day,
+                SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END) as payments,
+                SUM(CASE WHEN type = 'income_adjustment' THEN amount ELSE 0 END) as adjustments,
+                SUM(CASE WHEN type NOT IN ('payment','income_adjustment') THEN amount ELSE 0 END) as money_out,
+                SUM(CASE WHEN type = 'income_adjustment' AND (
+                    LOWER(description) LIKE 'transfer from %' OR LOWER(description) LIKE 'tender rebalance%'
+                ) THEN amount ELSE 0 END) as flagged_adjustments")
+            ->groupByRaw('DATE(transacted_at)')
+            ->get()->keyBy('day');
+
+        $rows = [];
+        $paymentTotal = $adjustmentTotal = $outTotal = $flaggedTotal = 0;
+        for ($from = $start->copy(); $from->lte($end); $from = $to->copy()->addDay()) {
+            $to = $from->copy()->endOfWeek(Carbon::SUNDAY)->startOfDay();
+            if ($to->gt($end)) {
+                $to = $end->copy();
+            }
+
+            $payments = $adjustments = $out = $flagged = 0;
+            for ($day = $from->copy(); $day->lte($to); $day->addDay()) {
+                $row = $daily->get($day->toDateString());
+                $payments += $cents($row?->payments);
+                $adjustments += $cents($row?->adjustments);
+                $out += $cents($row?->money_out);
+                $flagged += $cents($row?->flagged_adjustments);
+            }
+
+            $in = $payments + $adjustments;
+            $net = $in - $out;
+            $rows[] = [
+                'start' => $from->toDateString(),
+                'end' => $to->toDateString(),
+                'partial' => ! $from->isMonday() || ! $to->isSunday() || $to->isToday(),
+                'opening' => $balance / 100,
+                'customer_payments' => $payments / 100,
+                'income_adjustments' => $adjustments / 100,
+                'flagged_adjustments' => $flagged / 100,
+                'money_in' => $in / 100,
+                'money_out' => $out / 100,
+                'net' => $net / 100,
+                'closing' => ($balance + $net) / 100,
+            ];
+
+            $balance += $net;
+            $paymentTotal += $payments;
+            $adjustmentTotal += $adjustments;
+            $outTotal += $out;
+            $flaggedTotal += $flagged;
+        }
+
+        return response()->json([
+            'rows' => $rows,
+            'totals' => [
+                'opening' => $opening / 100,
+                'closing' => $balance / 100,
+                'net' => ($balance - $opening) / 100,
+                'customer_payments' => $paymentTotal / 100,
+                'income_adjustments' => $adjustmentTotal / 100,
+                'flagged_adjustments' => $flaggedTotal / 100,
+                'money_in' => ($paymentTotal + $adjustmentTotal) / 100,
+                'money_out' => $outTotal / 100,
+            ],
+        ]);
+    }
+
     public function daily(Request $request): JsonResponse {
         $this->checkReports();
         $days  = min((int) $request->get('days', 30), 90);

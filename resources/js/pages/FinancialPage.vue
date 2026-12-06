@@ -22,6 +22,7 @@ import { FocusScope } from 'reka-ui';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import api from '@/utils/api';
+import WeeklyCashFlow from '@/components/WeeklyCashFlow.vue';
 
 defineOptions({
     layout: {
@@ -137,6 +138,8 @@ const ftTypeFilter = ref('');
 const ftTenderFilter = ref<number | ''>('');
 const loading = ref(false);
 const refreshing = ref(false);
+const weeklyRefreshVersion = ref(0);
+const visitedPerformance = ref(false);
 const ftSummary = ref<FtSummary | null>(null);
 const billsSummary = ref<BillsSummary | null>(null);
 const ftTransactions = ref<FtTransaction[]>([]);
@@ -183,6 +186,7 @@ const readTab = (): Tab => {
     }
 };
 const activeTab = ref<Tab>(readTab());
+visitedPerformance.value = activeTab.value === 'performance';
 const dailyData = ref<
     { date: string; income: number; expense: number; balance: number }[]
 >([]);
@@ -826,6 +830,7 @@ const reload = async (page = 1) => {
 
 const refreshAll = async () => {
     refreshing.value = true;
+    weeklyRefreshVersion.value++;
 
     try {
         await Promise.all([reload(ftPage.value), loadTenders()]);
@@ -836,6 +841,7 @@ const refreshAll = async () => {
 
 const switchTab = (tab: Tab) => {
     activeTab.value = tab;
+    if (tab === 'performance') visitedPerformance.value = true;
 
     try {
         localStorage.setItem('financial-tab', tab);
@@ -1858,6 +1864,11 @@ onBeforeUnmount(() => {
             role="tabpanel"
             class="fin-stack"
         >
+            <WeeklyCashFlow
+                v-if="visitedPerformance"
+                :include-asset-deductions="includeAssetDeductions"
+                :refresh-version="weeklyRefreshVersion"
+            />
             <p v-if="perfLoading" class="fin-panel fin-loading" role="status">
                 Loading performance data…
             </p>

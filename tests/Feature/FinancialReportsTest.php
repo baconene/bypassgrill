@@ -74,6 +74,60 @@ class FinancialReportsTest extends TestCase
         return $order;
     }
 
+    public function test_weekly_cash_flow_matches_ledger_and_flags_transfer_adjustments(): void
+    {
+        $this->travelTo(Carbon::parse('2026-10-20 12:00:00'));
+        $this->entry('payment', 1000, 'Starting funds', '2026-09-30 23:59:59');
+        $this->entry('payment', 250.05, 'Customer payment', '2026-10-04 23:59:59');
+        $this->entry('order', 99999, 'Unpaid order', '2026-10-04 23:59:59');
+        $this->entry('expense', 120.05, 'Inventory Stock In: Pork', '2026-10-05 00:00:00');
+        $this->entry('income_adjustment', 50, 'Transfer from Cash', '2026-10-05 00:01:00');
+        $this->entry('income_adjustment', 15, 'Supplier rebate', '2026-10-05 00:02:00');
+        $this->entry('payroll', 30, 'Payroll', '2026-10-05 12:00:00');
+        $this->entry('payout_share', 10, 'Payout', '2026-10-11 23:59:59');
+        $this->entry('asset_deduction', 20, 'Equipment', '2026-10-11 23:59:59');
+        $this->entry('payment', 999, 'Outside selected range', '2026-10-19 00:00:00');
+
+        $query = 'start_date=2026-10-01&end_date=2026-10-18';
+        $this->actingAs($this->admin);
+        $weekly = $this->getJson('/api/v1/financial-transactions/weekly-cash-flow?'.$query)
+            ->assertOk()->assertJsonCount(3, 'rows')->json();
+        $summary = $this->getJson('/api/v1/financial-transactions/summary?'.$query)->assertOk()->json();
+
+        [$first, $second, $empty] = $weekly['rows'];
+        $this->assertSame('2026-10-01', $first['start']);
+        $this->assertSame('2026-10-04', $first['end']);
+        $this->assertTrue($first['partial']);
+        $this->assertEquals(1000, $first['opening']);
+        $this->assertEquals(1250.05, $first['closing']);
+        $this->assertSame('2026-10-05', $second['start']);
+        $this->assertFalse($second['partial']);
+        $this->assertEquals($first['closing'], $second['opening']);
+        $this->assertEquals(0, $second['customer_payments']);
+        $this->assertEquals(65, $second['income_adjustments']);
+        $this->assertEquals(50, $second['flagged_adjustments']);
+        $this->assertEquals(180.05, $second['money_out']);
+        $this->assertEquals(-115.05, $second['net']);
+        $this->assertSame('2026-10-12', $empty['start']);
+        $this->assertEquals(0, $empty['net']);
+        $this->assertEquals($second['closing'], $empty['closing']);
+        $this->assertEquals($summary['opening_balance'], $weekly['totals']['opening']);
+        $this->assertEquals($summary['balance_as_of_end'], $weekly['totals']['closing']);
+        $this->assertEquals($summary['net'], $weekly['totals']['net']);
+        $this->assertEquals(250.05, $weekly['totals']['customer_payments']);
+
+        $this->getJson('/api/v1/financial-transactions/weekly-cash-flow?'.$query.'&include_asset_deductions=0')
+            ->assertOk()->assertJsonPath('totals.closing', 1155);
+    }
+
+    public function test_weekly_cash_flow_rejects_unauthorized_and_overlong_ranges(): void
+    {
+        $url = '/api/v1/financial-transactions/weekly-cash-flow?start_date=2025-01-01&end_date=2026-09-01';
+        $this->getJson($url)->assertUnauthorized();
+        $this->actingAs(User::factory()->create())->getJson($url)->assertForbidden();
+        $this->actingAs($this->admin)->getJson($url)->assertUnprocessable();
+    }
+
     private function seedSeptember(): void
     {
         $this->order(500, 50, 200);                                  // net revenue 450, COGS 200
