@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MinusCircle, PlusCircle } from 'lucide-vue-next';
 import { computed } from 'vue';
+import IngredientPicker from './IngredientPicker.vue';
 
 /**
  * The ingredient list behind a product recipe or a Food's components. Both build the
@@ -56,6 +57,7 @@ const pickable = computed(() =>
 // is which rather than mixing them into one alphabetical run.
 const foods = computed(() => pickable.value.filter(isFood));
 const rawItems = computed(() => pickable.value.filter((i) => !isFood(i)));
+const ordered = computed(() => [...foods.value, ...rawItems.value]);
 
 const costOf = (row: RecipeRow) => {
     const item = props.ingredients.find((i) => i.id === row.ingredient_id);
@@ -72,17 +74,6 @@ defineExpose({ total });
 const addRow = () =>
     rows.value.push({ ingredient_id: 0, quantity: 1, unit: '' });
 const removeRow = (i: number) => rows.value.splice(i, 1);
-
-// Picking an item fills in its unit, which is nearly always the one wanted.
-const onPick = (i: number) => {
-    const item = props.ingredients.find(
-        (x) => x.id === rows.value[i].ingredient_id,
-    );
-
-    if (item) {
-        rows.value[i].unit = item.unit;
-    }
-};
 
 const peso = (v: number) =>
     new Intl.NumberFormat('en-PH', {
@@ -128,32 +119,14 @@ const peso = (v: number) =>
                 :key="i"
                 class="grid grid-cols-[1fr_1fr_44px] items-center gap-2 rounded-lg border bg-muted/20 p-2 sm:flex"
             >
-                <select
+                <IngredientPicker
                     v-model="row.ingredient_id"
-                    :aria-label="`Ingredient ${i + 1}`"
-                    class="col-span-3 min-h-11 min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-xs focus:ring-1 focus:ring-primary focus:outline-none"
-                    @change="onPick(i)"
-                >
-                    <option :value="0" disabled>Select ingredient…</option>
-                    <optgroup v-if="foods.length" label="Food">
-                        <option
-                            v-for="ing in foods"
-                            :key="ing.id"
-                            :value="ing.id"
-                        >
-                            {{ ing.name }} ({{ ing.unit }})
-                        </option>
-                    </optgroup>
-                    <optgroup v-if="rawItems.length" label="Ingredients">
-                        <option
-                            v-for="ing in rawItems"
-                            :key="ing.id"
-                            :value="ing.id"
-                        >
-                            {{ ing.name }} ({{ ing.unit }})
-                        </option>
-                    </optgroup>
-                </select>
+                    :items="ordered"
+                    :used-ids="rows.filter((_, j) => j !== i).map((r) => r.ingredient_id)"
+                    :label="`Ingredient ${i + 1}`"
+                    class="col-span-3 flex-1"
+                    @picked="(item) => (row.unit = item.unit)"
+                />
                 <input
                     v-model.number="row.quantity"
                     :aria-label="`Quantity for ingredient ${i + 1}`"
