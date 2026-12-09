@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, router } from '@inertiajs/vue3'
-import { Plus, Pencil, Trash2, X, PlusCircle, MinusCircle, FolderPlus, Check, ImageIcon, Upload, Calculator, Eye, TrendingUp, PackagePlus, ChevronLeft, ChevronRight } from 'lucide-vue-next'
-import { ref, computed, watch } from 'vue'
+import { Plus, Pencil, Trash2, X, PlusCircle, MinusCircle, FolderPlus, Check, ImageIcon, Upload, Calculator, Eye, TrendingUp, PackagePlus, ChevronLeft, ChevronRight, ArrowLeft, Loader2 } from 'lucide-vue-next'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { toast } from 'vue-sonner'
 import RecipeBuilder from '@/components/RecipeBuilder.vue'
 import api from '@/utils/api'
@@ -491,6 +491,36 @@ return 'margin-loss'
 // ─── View modal ───────────────────────────────────────────────────────────────
 const viewProduct = ref<Product | null>(null)
 
+// Lock the page behind an open sheet so a phone scrolls the form, not the list
+// underneath, and let Escape close whichever layer is on top.
+const anySheetOpen = computed(() => showModal.value || !!viewProduct.value || !!deleteTarget.value)
+function onSheetKey(e: KeyboardEvent) {
+    if (e.key !== 'Escape') {
+        return
+    }
+
+    if (deleteTarget.value) {
+        deleteTarget.value = null
+    } else if (viewProduct.value) {
+        viewProduct.value = null
+    } else if (showModal.value) {
+        showModal.value = false
+    }
+}
+watch(anySheetOpen, (open) => {
+    document.documentElement.style.overflow = open ? 'hidden' : ''
+
+    if (open) {
+        window.addEventListener('keydown', onSheetKey)
+    } else {
+        window.removeEventListener('keydown', onSheetKey)
+    }
+})
+onBeforeUnmount(() => {
+    document.documentElement.style.overflow = ''
+    window.removeEventListener('keydown', onSheetKey)
+})
+
 const openView = (p: Product) => {
  viewProduct.value = p
 }
@@ -953,19 +983,23 @@ return
 
     <!-- Add / Edit Modal -->
     <Teleport to="body">
-        <Transition name="fade">
+        <Transition name="sheet">
             <div
                 v-if="showModal"
-                class="product-theme product-modal fixed inset-0 z-50 flex items-start justify-center p-4 overflow-y-auto"
+                class="product-theme product-modal"
                 @click.self="showModal = false"
             >
-                <div class="w-full max-w-2xl rounded-2xl bg-background shadow-2xl my-8">
-                    <div class="p-5 border-b flex items-center justify-between">
-                        <h3 class="text-lg font-bold">{{ editingId ? 'Edit Product' : 'Add Product' }}</h3>
-                        <button @click="showModal = false" class="rounded-full p-1 hover:bg-muted"><X class="h-4 w-4" /></button>
-                    </div>
+                <div class="product-sheet is-wide" role="dialog" aria-modal="true" aria-labelledby="product-form-title">
+                    <header class="product-sheet-head">
+                        <button type="button" class="product-sheet-back" aria-label="Close" @click="showModal = false"><ArrowLeft class="h-5 w-5" /></button>
+                        <div class="min-w-0 flex-1">
+                            <p class="product-eyebrow">MENU COSTING</p>
+                            <h3 id="product-form-title">{{ editingId ? 'Edit' : 'Add' }} <em>product</em></h3>
+                        </div>
+                        <button type="button" class="product-sheet-close" aria-label="Close" @click="showModal = false"><X class="h-4 w-4" /></button>
+                    </header>
 
-                    <div class="p-5 space-y-5">
+                    <div class="product-sheet-body space-y-5">
                         <!-- Image Upload -->
                         <div>
                             <label class="text-xs font-medium text-muted-foreground block mb-2">Product Image</label>
@@ -1096,7 +1130,7 @@ return
                                 </div>
                                 <div v-for="(c, i) in comboItems" :key="i" class="flex items-center gap-2 rounded-lg border bg-muted/20 p-2">
                                     <select v-model="c.product_id"
-                                        class="flex-1 rounded-md border bg-background px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary">
+                                        class="min-w-0 flex-1 rounded-md border bg-background px-2 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary">
                                         <option :value="0" disabled>Select product…</option>
                                         <option v-for="p in comboProductOptions" :key="p.id" :value="p.id">{{ p.name }} (₱{{ Number(p.price).toFixed(2) }})</option>
                                     </select>
@@ -1124,13 +1158,13 @@ return
                         </div>
                     </div>
 
-                    <div class="p-5 border-t flex gap-3">
-                        <button @click="showModal = false" class="flex-1 rounded-lg border py-2 text-sm font-medium hover:bg-muted">Cancel</button>
-                        <button @click="submitForm" :disabled="submitting"
-                            class="flex-1 rounded-lg bg-primary py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
-                            {{ submitting ? 'Saving…' : (editingId ? 'Save Changes' : 'Create Product') }}
+                    <footer class="product-sheet-foot">
+                        <button type="button" class="product-ghost flex-1" @click="showModal = false">Cancel</button>
+                        <button type="button" class="product-primary flex-[2]" :disabled="submitting" :aria-busy="submitting" @click="submitForm">
+                            <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
+                            {{ submitting ? 'Saving…' : (editingId ? 'Save changes' : 'Create product') }}
                         </button>
-                    </div>
+                    </footer>
                 </div>
             </div>
         </Transition>
@@ -1138,16 +1172,19 @@ return
 
     <!-- View Product Details Modal -->
     <Teleport to="body">
-        <Transition name="fade">
-            <div v-if="viewProduct" class="product-theme product-modal fixed inset-0 z-50 flex items-start justify-center p-4 overflow-y-auto" @click.self="viewProduct = null">
-                <div class="w-full max-w-lg rounded-2xl bg-background shadow-2xl my-8">
-                    <!-- Header -->
-                    <div class="p-5 border-b flex items-center justify-between">
-                        <h3 class="text-lg font-bold">Product Details</h3>
-                        <button @click="viewProduct = null" class="rounded-full p-1 hover:bg-muted"><X class="h-4 w-4" /></button>
-                    </div>
+        <Transition name="sheet">
+            <div v-if="viewProduct" class="product-theme product-modal" @click.self="viewProduct = null">
+                <div class="product-sheet" role="dialog" aria-modal="true" aria-labelledby="product-view-title">
+                    <header class="product-sheet-head">
+                        <button type="button" class="product-sheet-back" aria-label="Close" @click="viewProduct = null"><ArrowLeft class="h-5 w-5" /></button>
+                        <div class="min-w-0 flex-1">
+                            <p class="product-eyebrow">MENU COSTING</p>
+                            <h3 id="product-view-title">Product <em>details</em></h3>
+                        </div>
+                        <button type="button" class="product-sheet-close" aria-label="Close" @click="viewProduct = null"><X class="h-4 w-4" /></button>
+                    </header>
 
-                    <div class="p-5 space-y-5">
+                    <div class="product-sheet-body space-y-5">
                         <!-- Image + name row -->
                         <div class="flex gap-4 items-start">
                             <div class="h-24 w-24 shrink-0 rounded-xl overflow-hidden bg-muted/40 border">
@@ -1211,13 +1248,12 @@ return
                     </div>
 
                     <!-- Footer actions -->
-                    <div class="p-5 border-t flex gap-3">
-                        <button @click="viewProduct = null" class="flex-1 rounded-lg border py-2 text-sm font-medium hover:bg-muted">Close</button>
-                        <button @click="() => { openEdit(viewProduct!); viewProduct = null }"
-                            class="flex-1 rounded-lg bg-primary py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90">
-                            Edit Product
+                    <footer class="product-sheet-foot">
+                        <button type="button" class="product-ghost flex-1" @click="viewProduct = null">Close</button>
+                        <button type="button" class="product-primary flex-[2]" @click="() => { openEdit(viewProduct!); viewProduct = null }">
+                            <Pencil class="h-4 w-4" /> Edit product
                         </button>
-                    </div>
+                    </footer>
                 </div>
             </div>
         </Transition>
@@ -1225,8 +1261,8 @@ return
 
     <!-- Delete Confirmation -->
     <Teleport to="body">
-        <Transition name="fade">
-            <div v-if="deleteTarget" class="product-theme product-modal fixed inset-0 z-50 flex items-center justify-center p-4" @click.self="deleteTarget = null">
+        <Transition name="sheet">
+            <div v-if="deleteTarget" class="product-theme product-modal is-dialog" @click.self="deleteTarget = null">
                 <div class="w-full max-w-sm rounded-2xl bg-background shadow-2xl p-6 space-y-4">
                     <h3 class="text-lg font-bold">Delete Product?</h3>
                     <p class="text-sm text-muted-foreground">
@@ -1246,8 +1282,6 @@ return
 </template>
 
 <style scoped>
-.fade-enter-active, .fade-leave-active { transition: opacity 0.15s; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
 .slide-enter-active, .slide-leave-active { transition: all 0.15s ease; }
 .slide-enter-from, .slide-leave-to { opacity: 0; transform: translateY(-6px); }
 </style>
