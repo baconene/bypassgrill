@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import {
     ArrowDownLeft,
     ArrowUpRight,
@@ -21,8 +21,8 @@ import {
 import { FocusScope } from 'reka-ui';
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { toast } from 'vue-sonner';
-import api from '@/utils/api';
 import WeeklyCashFlow from '@/components/WeeklyCashFlow.vue';
+import api from '@/utils/api';
 
 defineOptions({
     layout: {
@@ -99,6 +99,11 @@ const props = defineProps<{ accountingStartDay: number }>();
 const page = usePage();
 const isAdmin = computed(() =>
     ((page.props.auth as any)?.roles ?? []).includes('admin'),
+);
+const canViewOrders = computed(
+    () =>
+        isAdmin.value ||
+        ((page.props.auth as any)?.permissions ?? []).includes('view orders'),
 );
 
 // ── Dates ─────────────────────────────────────────────────────────────────────
@@ -841,7 +846,10 @@ const refreshAll = async () => {
 
 const switchTab = (tab: Tab) => {
     activeTab.value = tab;
-    if (tab === 'performance') visitedPerformance.value = true;
+
+    if (tab === 'performance') {
+visitedPerformance.value = true;
+}
 
     try {
         localStorage.setItem('financial-tab', tab);
@@ -1082,6 +1090,23 @@ const deleteTransaction = async (tx: FtTransaction) => {
     } finally {
         ftDeleting.value = null;
     }
+};
+// Ledger rows that came from an order open that order; the detail page's back
+// button returns here.
+const orderHref = (tx: FtTransaction) =>
+    tx.order_id && canViewOrders.value
+        ? `/orders/${tx.order_id}?back=${encodeURIComponent(window.location.pathname + window.location.search)}`
+        : null;
+// A tap anywhere on an order row opens it, except on the row's own buttons and
+// links, which keep their own job.
+const openOrderRow = (tx: FtTransaction, e: MouseEvent) => {
+    const href = orderHref(tx);
+
+    if (!href || (e.target as HTMLElement).closest('button, a, input, select, textarea')) {
+        return;
+    }
+
+    router.visit(href);
 };
 const canDelete = (tx: FtTransaction) =>
     isAdmin.value || ['expense', 'income_adjustment'].includes(tx.type);
@@ -1701,7 +1726,9 @@ onBeforeUnmount(() => {
                                 :key="tx.id"
                                 :class="{
                                     'is-editing': editingTx?.id === tx.id,
+                                    'is-order-link': !!orderHref(tx),
                                 }"
+                                @click="openOrderRow(tx, $event)"
                             >
                                 <td class="fin-nowrap">
                                     {{ fmtDatetime(tx.transacted_at) }}
@@ -1714,7 +1741,21 @@ onBeforeUnmount(() => {
                                     >
                                 </td>
                                 <td class="fin-desc">
-                                    <strong>{{ tx.description }}</strong>
+                                    <Link
+                                        v-if="orderHref(tx)"
+                                        :href="orderHref(tx)!"
+                                        class="fin-order-link"
+                                        :aria-label="`${tx.description}, open order #${tx.order_id}`"
+                                    >
+                                        <strong>{{ tx.description }}</strong>
+                                        <span class="fin-order-chip"
+                                            >Order #{{ tx.order_id }}
+                                            <ChevronRight
+                                                :size="12"
+                                                aria-hidden="true"
+                                        /></span>
+                                    </Link>
+                                    <strong v-else>{{ tx.description }}</strong>
                                     <small
                                         v-if="
                                             tx.order?.customer_name || tx.notes
@@ -1770,7 +1811,11 @@ onBeforeUnmount(() => {
                     <li
                         v-for="tx in sortedTx"
                         :key="tx.id"
-                        :class="{ 'is-editing': editingTx?.id === tx.id }"
+                        :class="{
+                            'is-editing': editingTx?.id === tx.id,
+                            'is-order-link': !!orderHref(tx),
+                        }"
+                        @click="openOrderRow(tx, $event)"
                     >
                         <div class="fin-tx-top">
                             <span
@@ -1784,7 +1829,21 @@ onBeforeUnmount(() => {
                                 }}{{ fmt(tx.amount) }}</strong
                             >
                         </div>
-                        <p class="fin-tx-desc">{{ tx.description }}</p>
+                        <p class="fin-tx-desc">
+                            <Link
+                                v-if="orderHref(tx)"
+                                :href="orderHref(tx)!"
+                                class="fin-order-link"
+                                :aria-label="`${tx.description}, open order #${tx.order_id}`"
+                            >
+                                {{ tx.description }}
+                                <span class="fin-order-chip"
+                                    >Order #{{ tx.order_id }}
+                                    <ChevronRight :size="12" aria-hidden="true"
+                                /></span>
+                            </Link>
+                            <template v-else>{{ tx.description }}</template>
+                        </p>
                         <p class="fin-tx-meta">
                             {{
                                 [
@@ -3259,6 +3318,48 @@ onBeforeUnmount(() => {
 }
 .fin-desc strong {
     font-weight: 700;
+}
+/* Order rows link to the order. The description reads as a link and the
+   whole row takes the tap. */
+.fin-order-link {
+    color: inherit;
+    text-decoration: none;
+}
+.fin-order-link strong,
+.fin-tx-desc .fin-order-link {
+    text-decoration: underline;
+    text-decoration-color: #c3441c66;
+    text-underline-offset: 3px;
+}
+.fin-order-link:hover strong,
+.fin-tx-desc .fin-order-link:hover {
+    color: #ad3b19;
+    text-decoration-color: #ad3b19;
+}
+.fin-order-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 6px;
+    padding: 1px 6px 1px 7px;
+    border: 1px solid #edc4b7;
+    border-radius: 999px;
+    background: #f9e8df;
+    color: #ad3b19;
+    font-size: 10px;
+    font-weight: 800;
+    white-space: nowrap;
+    vertical-align: 1px;
+    text-decoration: none;
+}
+.is-order-link {
+    cursor: pointer;
+}
+.fin-table tr.is-order-link:hover {
+    background: #f6efe4;
+}
+.fin-tx-cards li.is-order-link:active {
+    background: #f6efe4;
 }
 .fin-muted-cell {
     color: #777268;
