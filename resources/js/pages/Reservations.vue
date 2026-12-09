@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
-import { CalendarDays, ChevronLeft, ChevronRight, ChevronRight as Go, Plus, RefreshCw, Users } from 'lucide-vue-next';
-import { computed, onMounted, ref } from 'vue';
+import { CalendarDays, ChevronLeft, ChevronRight, ChevronRight as Go, Eye, EyeOff, Plus, RefreshCw, Users } from 'lucide-vue-next';
+import { computed, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import type { Reservation } from '@/components/reservations/reservations';
 import { dateKey, dayLabel, isActive, peso, statusClass, statusLabel, timeLabel, totalOf, typeLabel } from '@/components/reservations/reservations';
@@ -18,6 +18,31 @@ month.value.setDate(1);
 const rows = ref<Reservation[]>([]);
 const busy = ref(false);
 const todayKey = dateKey(new Date());
+
+// Screenshot mode for social posts: hides counts, guests and money, keeps the
+// booked days shaded, and shortens names to "Maria S." so no customer's full
+// name is posted. Remembered on this device only.
+const HIDE_KEY = 'reservations.hideNumbers';
+const readHide = () => {
+    try {
+        return localStorage.getItem(HIDE_KEY) === '1';
+    } catch {
+        return false;
+    }
+};
+const hideNumbers = ref(readHide());
+watch(hideNumbers, (on) => {
+    try {
+        localStorage.setItem(HIDE_KEY, on ? '1' : '0');
+    } catch {
+        // Storage blocked: the toggle still works for this visit.
+    }
+});
+const shortName = (name: string) => {
+    const parts = (name || '').trim().split(/\s+/);
+
+    return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0] || 'Guest';
+};
 
 const activeRows = computed(() => rows.value.filter(isActive));
 const toConfirm = computed(() => rows.value.filter((r) => r.status === 'pending').length);
@@ -44,6 +69,8 @@ const cells = computed(() => {
     return out;
 });
 const dayRows = computed(() => [...(byDay.value.get(selected.value) ?? [])].sort((a, b) => a.reserved_local.localeCompare(b.reserved_local)));
+// Cancelled and no-show bookings stay out of a screenshot.
+const shownRows = computed(() => (hideNumbers.value ? dayRows.value.filter(isActive) : dayRows.value));
 const dayGuests = computed(() => dayRows.value.filter(isActive).reduce((n, r) => n + Number(r.party_size || 0), 0));
 
 function remember() {
@@ -90,16 +117,27 @@ onMounted(load);
                 <h1 class="grill-title mt-1.5">{{ month.toLocaleDateString('en-PH', { month: 'long' }) }} <em>{{ month.getFullYear() }}.</em></h1>
             </div>
             <div class="flex items-center gap-2">
-                <button type="button" class="grid size-10 place-items-center rounded-lg border border-[#ded7cb] bg-[#fffcf6]" :disabled="busy" aria-label="Refresh" @click="load">
+                <button
+                    type="button"
+                    class="flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold transition active:scale-95"
+                    :class="hideNumbers ? 'border-[#24231e] bg-[#24231e] text-white' : 'border-[#ded7cb] bg-[#fffcf6]'"
+                    :aria-pressed="hideNumbers"
+                    :title="hideNumbers ? 'Show numbers' : 'Hide numbers for a screenshot'"
+                    @click="hideNumbers = !hideNumbers"
+                >
+                    <EyeOff v-if="hideNumbers" class="size-4" /><Eye v-else class="size-4" />
+                    <span class="hidden sm:inline">{{ hideNumbers ? 'Show numbers' : 'Hide numbers' }}</span>
+                </button>
+                <button v-if="!hideNumbers" type="button" class="grid size-10 place-items-center rounded-lg border border-[#ded7cb] bg-[#fffcf6]" :disabled="busy" aria-label="Refresh" @click="load">
                     <RefreshCw class="size-4" :class="{ 'animate-spin': busy }" />
                 </button>
-                <Link :href="`/reservations/new?date=${selected}`" class="flex h-10 items-center gap-1.5 rounded-lg bg-[#c3441c] px-3.5 text-sm font-bold text-white hover:bg-[#a73513]">
+                <Link v-if="!hideNumbers" :href="`/reservations/new?date=${selected}`" class="flex h-10 items-center gap-1.5 rounded-lg bg-[#c3441c] px-3.5 text-sm font-bold text-white hover:bg-[#a73513]">
                     <Plus class="size-4" /> New
                 </Link>
             </div>
         </header>
 
-        <dl class="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-2">
+        <dl v-if="!hideNumbers" class="grid grid-cols-[repeat(3,minmax(0,1fr))] gap-2">
             <div class="rounded-lg border border-[#e4c4ab] bg-[#f2e5d8] px-3 py-2">
                 <dt class="text-[11px] font-semibold text-[#68665f]">This month</dt>
                 <dd class="text-xl font-extrabold text-[#ad3b19]">{{ activeRows.length }}</dd>
@@ -139,35 +177,37 @@ onMounted(load);
                         @click="choose(cell.key)"
                     >
                         {{ cell.day }}
-                        <span v-if="cell.count" class="mt-0.5 text-[10px] font-extrabold leading-none" :class="selected === cell.key ? 'text-[#ffb35c]' : 'text-[#ad3b19]'">
+                        <span v-if="cell.count && !hideNumbers" class="mt-0.5 text-[10px] font-extrabold leading-none" :class="selected === cell.key ? 'text-[#ffb35c]' : 'text-[#ad3b19]'">
                             {{ cell.count }}
                         </span>
-                        <i v-if="cell.pending" class="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500" aria-hidden="true"></i>
+                        <i v-if="cell.pending && !hideNumbers" class="absolute right-1 top-1 size-1.5 rounded-full bg-amber-500" aria-hidden="true"></i>
                     </button>
                 </template>
             </div>
-            <p class="mt-2 text-[11px] text-[#777268]">Numbers show reservations per day · <i class="inline-block size-1.5 rounded-full bg-amber-500"></i> has one to confirm</p>
+            <p v-if="hideNumbers" class="mt-2 flex items-center gap-1.5 text-[11px] text-[#777268]"><i class="inline-block size-2.5 rounded-sm bg-[#f2e5d8] ring-1 ring-[#e4c4ab]"></i> Booked days</p>
+            <p v-else class="mt-2 text-[11px] text-[#777268]">Numbers show reservations per day · <i class="inline-block size-1.5 rounded-full bg-amber-500"></i> has one to confirm</p>
         </section>
 
         <section class="rounded-xl border border-[#ded7cb] bg-[#fffcf6]" aria-live="polite">
             <div class="flex items-baseline justify-between gap-2 border-b border-[#ece5da] px-3 py-2.5">
                 <h2 class="font-extrabold">{{ dayLabel(selected) }}</h2>
-                <span class="text-xs text-[#68665f]">{{ dayRows.length }} booking{{ dayRows.length === 1 ? '' : 's' }}<template v-if="dayGuests"> · {{ dayGuests }} guests</template></span>
+                <span v-if="!hideNumbers" class="text-xs text-[#68665f]">{{ dayRows.length }} booking{{ dayRows.length === 1 ? '' : 's' }}<template v-if="dayGuests"> · {{ dayGuests }} guests</template></span>
             </div>
-            <ul v-if="dayRows.length" class="divide-y divide-[#ece5da]">
-                <li v-for="r in dayRows" :key="r.id">
+            <ul v-if="shownRows.length" class="divide-y divide-[#ece5da]">
+                <li v-for="r in shownRows" :key="r.id">
                     <Link :href="`/reservations/${r.id}`" class="flex items-center gap-3 px-3 py-3 hover:bg-[#f9f5ee]" :class="{ 'opacity-60': !isActive(r) }">
                         <span class="w-16 shrink-0 text-sm font-extrabold">{{ timeLabel(r.reserved_local) }}</span>
                         <span class="min-w-0 flex-1">
-                            <span class="block truncate font-bold">{{ r.contact_name }}</span>
-                            <span class="block truncate text-xs text-[#68665f]">
+                            <span class="block truncate font-bold">{{ hideNumbers ? shortName(r.contact_name) : r.contact_name }}</span>
+                            <span v-if="hideNumbers" class="block truncate text-xs text-[#68665f]">{{ typeLabel(r.order_type) }}</span>
+                            <span v-else class="block truncate text-xs text-[#68665f]">
                                 {{ typeLabel(r.order_type) }} · {{ r.party_size }} pax<template v-if="r.items.length"> · {{ r.items.reduce((n, i) => n + i.quantity, 0) }} items {{ peso(totalOf(r)) }}</template>
                             </span>
                         </span>
                         <span class="flex shrink-0 flex-col items-end gap-1">
-                            <span class="rounded-full px-2 py-0.5 text-[10px] font-extrabold" :class="statusClass[r.status]">{{ statusLabel(r.status) }}</span>
-                            <span v-if="r.order_id" class="text-[10px] font-extrabold text-emerald-800">Paid</span>
-                            <span v-else-if="r.source === 'online'" class="text-[10px] font-bold text-[#ad3b19]">Homepage</span>
+                            <span v-if="!hideNumbers" class="rounded-full px-2 py-0.5 text-[10px] font-extrabold" :class="statusClass[r.status]">{{ statusLabel(r.status) }}</span>
+                            <span v-if="r.order_id && !hideNumbers" class="text-[10px] font-extrabold text-emerald-800">Paid</span>
+                            <span v-else-if="!hideNumbers && r.source === 'online'" class="text-[10px] font-bold text-[#ad3b19]">Homepage</span>
                         </span>
                         <Go class="size-4 shrink-0 text-[#a8a192]" />
                     </Link>
