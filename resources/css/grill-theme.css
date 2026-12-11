@@ -1,0 +1,46 @@
+/* Shared dashboard theme: cream paper, ink text, grill-orange accents, always
+   light. Redefines the shadcn tokens, so markup built on bg-background,
+   text-muted-foreground, bg-primary etc. follows without changes. The `dark:`
+   variant in app.css skips anything inside .grill-theme / .settings-theme, so
+   the app's dark mode cannot leak in. Teleported dialogs must carry the class
+   themselves. */
+:is(.grill-theme, .settings-theme) {
+    --background: #fffcf6;
+    --foreground: #24231e;
+    --card: #fffcf6;
+    --card-foreground: #24231e;
+    --popover: #fffcf6;
+    --popover-foreground: #24231e;
+    --primary: #c3441c;
+    --primary-foreground: #ffffff;
+    --secondary: #f1eddf;
+    --secondary-foreground: #24231e;
+    --muted: #f1eddf;
+    --muted-foreground: #68665f;
+    --accent: #f2e5d8;
+    --accent-foreground: #24231e;
+    --destructive: #b42318;
+    --destructive-foreground: #ffffff;
+    --border: #ded7cb;
+    --input: #ded7cb;
+    --ring: #c3441c;
+    color-scheme: light;
+    color: var(--foreground);
+    font-family: Arial, Helvetica, sans-serif;
+}
+:is(.grill-theme, .settings-theme) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select, textarea) {
+    background-color: #ffffff;
+    color: #24231e;
+    -webkit-text-fill-color: #24231e;
+    border-color: #ded7cb;
+}
+:is(.grill-theme, .settings-theme) :is(input, textarea)::placeholder {
+    color: #a8a192;
+    -webkit-text-fill-color: #a8a192;
+}
+:is(.grill-theme, .settings-theme) :is(input[type='checkbox'], input[type='radio']) {
+    accent-color: #c3441c;
+}
+:is(.grill-theme, .settings-theme) :focus-visible {
+    outline-color: #c3441c;
+}

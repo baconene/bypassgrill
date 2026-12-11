@@ -5,8 +5,8 @@
 @source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
 @source '../../storage/framework/views/*.php';
 
-/* Settings screens are always light (see settings-theme.css). */
-@custom-variant dark (&:is(.dark *):not(.settings-theme, .settings-theme *));
+/* Dashboard-themed screens are always light (see grill-theme.css). */
+@custom-variant dark (&:is(.dark *):not(.grill-theme, .grill-theme *, .settings-theme, .settings-theme *));
 
 @theme inline {
     --font-sans:

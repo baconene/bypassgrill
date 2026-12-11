@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { Head, router } from '@inertiajs/vue3'
+import { Head, Link, router } from '@inertiajs/vue3'
+import '../../css/grill-theme.css'
 import { toast } from 'vue-sonner'
 import api from '@/utils/api'
-import { RefreshCw, Pencil, X, Plus, Minus, Search, ShoppingCart, Smartphone, Monitor, ChevronDown, CheckCircle2, CheckCheck } from 'lucide-vue-next'
+import { ArrowUpRight, ChefHat, RefreshCw, Pencil, X, Plus, Minus, Search, ShoppingCart, Smartphone, Monitor, ChevronDown, CheckCircle2, CheckCheck } from 'lucide-vue-next'
 
 defineOptions({
     layout: {
@@ -271,8 +272,8 @@ const addProduct = (product: Product) => {
     editItems.value.push({ product_id: product.id, name: product.name, price: product.price, quantity: 1 })
 }
 
-const goToDetail = (id: number) =>
-    router.visit(`/orders/${id}?back=${encodeURIComponent('/kitchen')}`)
+const detailHref = (id: number) => `/orders/${id}?back=${encodeURIComponent('/kitchen')}`
+const goToDetail = (id: number) => router.visit(detailHref(id))
 
 const saveEdit = async () => {
     if (!editOrder.value || editItems.value.length === 0) return
@@ -299,34 +300,35 @@ const saveEdit = async () => {
 <template>
     <Head title="Kitchen Monitor" />
 
-    <div class="space-y-4">
+    <div :class="['grill-theme kitchen-page space-y-4', { 'is-portrait': portraitMode }]">
+        <p class="kitchen-eyebrow"><ChefHat class="h-3.5 w-3.5" aria-hidden="true" /> BYPASS GRILL / KITCHEN</p>
         <!-- Header row: stats + orientation toggle -->
         <div class="flex items-center gap-3">
-            <div class="grid grid-cols-3 gap-3 flex-1">
-                <div class="rounded-xl border bg-yellow-50 dark:bg-yellow-950/20 p-3 text-center">
-                    <p class="text-xs font-medium text-yellow-700 dark:text-yellow-400 uppercase tracking-wide">Pending</p>
-                    <p class="text-3xl font-black text-yellow-600 mt-0.5">{{ pending.length }}</p>
+            <div class="grid grid-cols-3 gap-2 sm:gap-3 flex-1 min-w-0">
+                <div class="kitchen-stat is-pending">
+                    <p>Pending</p>
+                    <strong>{{ pending.length }}</strong>
                 </div>
-                <div class="rounded-xl border bg-blue-50 dark:bg-blue-950/20 p-3 text-center">
-                    <p class="text-xs font-medium text-blue-700 dark:text-blue-400 uppercase tracking-wide">Preparing</p>
-                    <p class="text-3xl font-black text-blue-600 mt-0.5">{{ preparing.length }}</p>
+                <div class="kitchen-stat is-preparing">
+                    <p>Preparing</p>
+                    <strong>{{ preparing.length }}</strong>
                 </div>
-                <div class="rounded-xl border bg-green-50 dark:bg-green-950/20 p-3 text-center">
-                    <p class="text-xs font-medium text-green-700 dark:text-green-400 uppercase tracking-wide">Ready</p>
-                    <p class="text-3xl font-black text-green-600 mt-0.5">{{ ready.length }}</p>
+                <div class="kitchen-stat is-ready">
+                    <p>Ready</p>
+                    <strong>{{ ready.length }}</strong>
                 </div>
             </div>
             <div class="flex flex-col gap-1 shrink-0">
                 <button @click="togglePortrait"
                     :class="['flex flex-col items-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors',
-                        portraitMode ? 'bg-primary text-primary-foreground border-primary' : 'hover:bg-muted text-muted-foreground']"
+                        portraitMode ? 'border-[#24231e] bg-[#24231e] text-white' : 'border-[#ded7cb] bg-[#fffcf6] hover:bg-muted text-muted-foreground']"
                     :title="portraitMode ? 'Switch to landscape' : 'Switch to portrait (3-column)'">
                     <Smartphone v-if="portraitMode" class="h-5 w-5" />
                     <Monitor v-else class="h-5 w-5" />
                     <span>{{ portraitMode ? 'Portrait' : 'Landscape' }}</span>
                 </button>
                 <button @click="completeAll" :disabled="completingAll || orders.length === 0"
-                    class="flex items-center justify-center gap-1 rounded-xl border border-gray-300 px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
+                    class="flex items-center justify-center gap-1 rounded-xl border border-[#ded7cb] bg-[#fffcf6] px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
                     title="Complete all active orders">
                     <CheckCheck class="h-3.5 w-3.5" />
                     <span>Done All</span>
@@ -339,23 +341,23 @@ const saveEdit = async () => {
 
             <!-- Pending -->
             <div>
-                <h2 :class="['font-bold uppercase tracking-wide text-yellow-600 mb-2 flex items-center gap-1.5', portraitMode ? 'text-xs' : 'text-sm mb-3']">
-                    <span class="h-2 w-2 rounded-full bg-yellow-400 inline-block shrink-0" /> Pending
+                <h2 :class="['kitchen-col-title is-pending mb-2 flex items-center gap-1.5', portraitMode ? 'text-xs' : 'text-sm mb-3']">
+                    <span class="kitchen-dot" /> Pending
                 </h2>
                 <div :class="portraitMode ? 'space-y-2' : 'space-y-3'">
-                    <div v-if="pending.length === 0" class="rounded-xl border-2 border-dashed p-4 text-center text-xs text-muted-foreground">No pending</div>
+                    <div v-if="pending.length === 0" class="kitchen-empty">No pending</div>
                     <div v-for="order in pending" :key="order.id"
-                         class="rounded-xl border-l-4 border-yellow-500 bg-card shadow-sm">
+                         class="kitchen-card is-pending">
                         <div :class="portraitMode ? 'p-2' : 'p-4'">
-                            <div class="flex items-start justify-between mb-1">
+                            <div class="kitchen-card-head mb-1">
                                 <div>
-                                    <button type="button" @click="goToDetail(order.id)"
-                                        :class="['hover:text-primary transition-colors cursor-pointer text-left leading-tight', portraitMode ? 'text-base font-black' : 'text-2xl font-black']">
-                                        #{{ order.id }}
-                                    </button>
+                                    <Link :href="detailHref(order.id)" :aria-label="`Open order #${order.id}`"
+                                        :class="['kitchen-order-link', portraitMode ? 'text-base' : 'text-2xl']">
+                                        #{{ order.id }}<ArrowUpRight :class="portraitMode ? 'h-3 w-3' : 'h-4 w-4'" aria-hidden="true" />
+                                    </Link>
                                     <p v-if="order.customer_name" :class="['text-muted-foreground truncate', portraitMode ? 'text-xs' : 'text-xs mt-0.5']">{{ order.customer_name }}</p>
                                 </div>
-                                <div class="flex items-center gap-1">
+                                <div class="kitchen-card-tools">
                                     <span :class="['text-xs rounded-full px-1.5 py-0.5 font-medium', ageClass(order.created_at)]">{{ ageMinutes(order.created_at) }}m</span>
                                     <button @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
                                     <button @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
@@ -375,7 +377,7 @@ const saveEdit = async () => {
                                 <span :class="['font-bold text-primary shrink-0', portraitMode ? 'text-xs' : 'text-sm']">{{ formatPrice(order.total_amount) }}</span>
                             </div>
                             <button @click="updateStatus(order.id, 'preparing')" :disabled="updatingId === order.id"
-                                :class="['w-full rounded-lg bg-blue-600 font-bold text-white hover:bg-blue-700 disabled:opacity-50', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
+                                :class="['kitchen-action is-start w-full', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
                                 <RefreshCw v-if="updatingId === order.id" class="inline h-3 w-3 animate-spin mr-1" />{{ portraitMode ? 'Prepare' : 'Start Preparing' }}
                             </button>
                         </div>
@@ -385,23 +387,23 @@ const saveEdit = async () => {
 
             <!-- Preparing -->
             <div>
-                <h2 :class="['font-bold uppercase tracking-wide text-blue-600 mb-2 flex items-center gap-1.5', portraitMode ? 'text-xs' : 'text-sm mb-3']">
-                    <span class="h-2 w-2 rounded-full bg-blue-400 inline-block shrink-0" /> Preparing
+                <h2 :class="['kitchen-col-title is-preparing mb-2 flex items-center gap-1.5', portraitMode ? 'text-xs' : 'text-sm mb-3']">
+                    <span class="kitchen-dot" /> Preparing
                 </h2>
                 <div :class="portraitMode ? 'space-y-2' : 'space-y-3'">
-                    <div v-if="preparing.length === 0" class="rounded-xl border-2 border-dashed p-4 text-center text-xs text-muted-foreground">None</div>
+                    <div v-if="preparing.length === 0" class="kitchen-empty">None</div>
                     <div v-for="order in preparing" :key="order.id"
-                         class="rounded-xl border-l-4 border-blue-500 bg-card shadow-sm">
+                         class="kitchen-card is-preparing">
                         <div :class="portraitMode ? 'p-2' : 'p-4'">
-                            <div class="flex items-start justify-between mb-1">
+                            <div class="kitchen-card-head mb-1">
                                 <div>
-                                    <button type="button" @click="goToDetail(order.id)"
-                                        :class="['hover:text-primary transition-colors cursor-pointer text-left leading-tight', portraitMode ? 'text-base font-black' : 'text-2xl font-black']">
-                                        #{{ order.id }}
-                                    </button>
+                                    <Link :href="detailHref(order.id)" :aria-label="`Open order #${order.id}`"
+                                        :class="['kitchen-order-link', portraitMode ? 'text-base' : 'text-2xl']">
+                                        #{{ order.id }}<ArrowUpRight :class="portraitMode ? 'h-3 w-3' : 'h-4 w-4'" aria-hidden="true" />
+                                    </Link>
                                     <p v-if="order.customer_name" :class="['text-muted-foreground truncate', portraitMode ? 'text-xs' : 'text-xs mt-0.5']">{{ order.customer_name }}</p>
                                 </div>
-                                <div class="flex items-center gap-1">
+                                <div class="kitchen-card-tools">
                                     <span :class="['text-xs rounded-full px-1.5 py-0.5 font-medium', ageClass(order.created_at)]">{{ ageMinutes(order.created_at) }}m</span>
                                     <button @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
                                     <button @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
@@ -421,7 +423,7 @@ const saveEdit = async () => {
                                 <span :class="['font-bold text-primary shrink-0', portraitMode ? 'text-xs' : 'text-sm']">{{ formatPrice(order.total_amount) }}</span>
                             </div>
                             <button @click="updateStatus(order.id, 'ready')" :disabled="updatingId === order.id"
-                                :class="['w-full rounded-lg bg-green-600 font-bold text-white hover:bg-green-700 disabled:opacity-50', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
+                                :class="['kitchen-action is-ready w-full', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
                                 <RefreshCw v-if="updatingId === order.id" class="inline h-3 w-3 animate-spin mr-1" />{{ portraitMode ? 'Ready' : 'Mark Ready' }}
                             </button>
                         </div>
@@ -431,30 +433,30 @@ const saveEdit = async () => {
 
             <!-- Ready -->
             <div>
-                <div :class="['flex items-center justify-between mb-2', portraitMode ? '' : 'mb-3']">
-                    <h2 :class="['font-bold uppercase tracking-wide text-green-600 flex items-center gap-1.5', portraitMode ? 'text-xs' : 'text-sm']">
-                        <span class="h-2 w-2 rounded-full bg-green-400 inline-block shrink-0" /> Ready
+                <div :class="['flex flex-wrap items-center justify-between gap-1 mb-2', portraitMode ? '' : 'mb-3']">
+                    <h2 :class="['kitchen-col-title is-ready flex items-center gap-1.5', portraitMode ? 'text-xs' : 'text-sm']">
+                        <span class="kitchen-dot" /> Ready
                     </h2>
                     <button v-if="ready.length > 0" @click="completeAllReady" :disabled="completingAll"
-                        :class="['flex items-center gap-1 rounded-lg bg-gray-700 text-white font-bold hover:bg-gray-800 disabled:opacity-50 transition-colors', portraitMode ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs']">
+                        :class="['kitchen-action is-done flex items-center gap-1', portraitMode ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs']">
                         <CheckCheck class="h-3 w-3" />
                         Done All
                     </button>
                 </div>
                 <div :class="portraitMode ? 'space-y-2' : 'space-y-3'">
-                    <div v-if="ready.length === 0" class="rounded-xl border-2 border-dashed p-4 text-center text-xs text-muted-foreground">None ready</div>
+                    <div v-if="ready.length === 0" class="kitchen-empty">None ready</div>
                     <div v-for="order in ready" :key="order.id"
-                         class="rounded-xl border-l-4 border-green-500 bg-card shadow-sm">
+                         class="kitchen-card is-ready">
                         <div :class="portraitMode ? 'p-2' : 'p-4'">
-                            <div class="flex items-start justify-between mb-1">
+                            <div class="kitchen-card-head mb-1">
                                 <div>
-                                    <button type="button" @click="goToDetail(order.id)"
-                                        :class="['hover:text-primary transition-colors cursor-pointer text-left leading-tight', portraitMode ? 'text-base font-black' : 'text-2xl font-black']">
-                                        #{{ order.id }}
-                                    </button>
+                                    <Link :href="detailHref(order.id)" :aria-label="`Open order #${order.id}`"
+                                        :class="['kitchen-order-link', portraitMode ? 'text-base' : 'text-2xl']">
+                                        #{{ order.id }}<ArrowUpRight :class="portraitMode ? 'h-3 w-3' : 'h-4 w-4'" aria-hidden="true" />
+                                    </Link>
                                     <p v-if="order.customer_name" :class="['text-muted-foreground truncate', portraitMode ? 'text-xs' : 'text-xs mt-0.5']">{{ order.customer_name }}</p>
                                 </div>
-                                <div class="flex items-center gap-1">
+                                <div class="kitchen-card-tools">
                                     <span :class="['text-xs rounded-full px-1.5 py-0.5 font-medium', ageClass(order.created_at)]">{{ ageMinutes(order.created_at) }}m</span>
                                     <button @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
                                     <button @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
@@ -474,7 +476,7 @@ const saveEdit = async () => {
                                 <span :class="['font-bold text-primary shrink-0', portraitMode ? 'text-xs' : 'text-sm']">{{ formatPrice(order.total_amount) }}</span>
                             </div>
                             <button @click="updateStatus(order.id, 'completed')" :disabled="updatingId === order.id"
-                                :class="['w-full rounded-lg bg-gray-700 font-bold text-white hover:bg-gray-800 disabled:opacity-50', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
+                                :class="['kitchen-action is-done w-full', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
                                 <RefreshCw v-if="updatingId === order.id" class="inline h-3 w-3 animate-spin mr-1" />{{ portraitMode ? 'Done' : 'Mark Completed' }}
                             </button>
                         </div>
@@ -485,7 +487,7 @@ const saveEdit = async () => {
         </div>
 
         <!-- ── Completed Orders ──────────────────────────────────── -->
-        <div class="rounded-xl border bg-card shadow-sm overflow-hidden">
+        <div class="kitchen-panel overflow-hidden">
             <button @click="completedOpen = !completedOpen"
                 class="w-full flex items-center justify-between px-4 py-3 hover:bg-muted/30 transition-colors">
                 <div class="flex items-center gap-2">
@@ -509,9 +511,9 @@ const saveEdit = async () => {
                         @click="goToDetail(order.id)">
                         <!-- Queue / ID -->
                         <div class="shrink-0 w-14 text-center">
-                            <p class="text-lg font-black text-muted-foreground group-hover:text-primary leading-tight transition-colors">
+                            <Link :href="detailHref(order.id)" class="kitchen-order-link text-lg" :aria-label="`Open order #${order.id}`" @click.stop>
                                 #{{ order.id }}
-                            </p>
+                            </Link>
                             <p class="text-[10px] text-muted-foreground/60">{{ fmtTime(order.completed_at) }}</p>
                         </div>
                         <!-- Items -->
@@ -552,7 +554,7 @@ const saveEdit = async () => {
     <Teleport to="body">
         <Transition name="fade">
             <div v-if="editOpen && editOrder"
-                 class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+                 class="grill-theme fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
                  @click.self="editOpen = false">
 
                 <!-- Wide 2-panel modal -->
@@ -710,4 +712,144 @@ const saveEdit = async () => {
 <style scoped>
 .fade-enter-active, .fade-leave-active { transition: opacity 0.15s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+
+/* Dashboard theme: cream page, paper cards, ink text. Status colours stay
+   (amber pending, blue preparing, green ready) so the line reads at a glance. */
+.kitchen-page {
+    --k-pending: #b45309;
+    --k-preparing: #1d4ed8;
+    --k-ready: #15803d;
+    background: #f6f2e9;
+    min-height: 100%;
+    padding: 12px;
+}
+@media (min-width: 640px) {
+    .kitchen-page { padding: 18px 22px; }
+}
+.kitchen-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.6px;
+    color: #ad3b19;
+}
+.kitchen-stat {
+    min-width: 0;
+    padding: 10px 4px;
+    text-align: center;
+    background: #fffcf6;
+    border: 1px solid #ded7cb;
+    border-radius: 8px;
+    border-top: 3px solid var(--k);
+}
+.kitchen-stat p {
+    font-size: clamp(8px, 2.2vw, 11px);
+    font-weight: 800;
+    letter-spacing: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-transform: uppercase;
+    color: #68665f;
+}
+.kitchen-stat strong {
+    display: block;
+    margin-top: 2px;
+    font-size: clamp(26px, 6vw, 34px);
+    font-weight: 900;
+    line-height: 1.1;
+    color: var(--k);
+    font-variant-numeric: tabular-nums;
+}
+.is-pending { --k: var(--k-pending); }
+.is-preparing { --k: var(--k-preparing); }
+.is-ready { --k: var(--k-ready); }
+.kitchen-col-title {
+    font-size: 13px;
+    font-weight: 900;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--k);
+}
+/* Card header: number on the left, timer + edit/cancel on the right. In the
+   narrow portrait columns the tools drop under the number instead of
+   spilling out of the card. */
+.kitchen-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 4px;
+}
+.kitchen-card-head > :first-child { min-width: 0; }
+.kitchen-card-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+}
+.is-portrait .kitchen-card-head { flex-direction: column; }
+.is-portrait .kitchen-card-tools { margin-left: 0; }
+.is-portrait .kitchen-col-title { font-size: 11px; letter-spacing: 0.4px; }
+.kitchen-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--k);
+    flex-shrink: 0;
+}
+.kitchen-card {
+    background: #fffcf6;
+    border: 1px solid #ded7cb;
+    border-left: 4px solid var(--k);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(36, 35, 30, 0.06);
+    min-width: 0;
+}
+.kitchen-empty {
+    padding: 16px;
+    text-align: center;
+    font-size: 12px;
+    color: #777268;
+    border: 1.5px dashed #d4cdbf;
+    border-radius: 8px;
+}
+.kitchen-panel {
+    background: #fffcf6;
+    border: 1px solid #ded7cb;
+    border-radius: 8px;
+}
+/* The order number opens the order page, so it looks like a link. */
+.kitchen-order-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-weight: 900;
+    line-height: 1.15;
+    color: #24231e;
+    text-decoration: underline;
+    text-decoration-color: #c3441c80;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+}
+.kitchen-order-link svg { color: #c3441c; }
+.kitchen-order-link:hover { color: #ad3b19; text-decoration-color: currentColor; }
+.kitchen-action {
+    border-radius: 6px;
+    font-weight: 800;
+    color: #fff;
+    transition: transform 0.08s ease, filter 0.15s ease;
+}
+.kitchen-action:active:not(:disabled) { transform: scale(0.97); }
+.kitchen-action:hover:not(:disabled) { filter: brightness(0.92); }
+.kitchen-action:disabled { opacity: 0.5; cursor: not-allowed; }
+.kitchen-action.is-start { background: #c3441c; }
+.kitchen-action.is-ready { background: #15803d; }
+.kitchen-action.is-done { background: #24231e; }
+@media (prefers-reduced-motion: reduce) {
+    .kitchen-action { transition: none; }
+}
 </style>
