@@ -97,8 +97,9 @@ class ForecastSnapshots
     {
         $learner = $forecast['model']['learner'] ?? null;
         // Which learner setup ran: its name when it went live, 'off' when it did not, null when it never ran
-        $setup = $learner === null || !array_key_exists('dates', $learner) ? null
-            : (!empty($learner['active']) ? ($learner['setup'] ?? 'basic') : 'off');
+        $setup = !empty($learner['disabled']) ? 'disabled'
+            : ($learner === null || !array_key_exists('dates', $learner) ? null
+            : (!empty($learner['active']) ? ($learner['setup'] ?? 'basic') : 'off'));
         $accuracy = isset($learner['accuracy']) ? (float) $learner['accuracy'] : null;
 
         return array_map(fn ($day) => [

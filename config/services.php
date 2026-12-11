@@ -46,7 +46,9 @@ return [
     'forecast' => [
         // Feedback learning: the forecast corrects itself per factor (weekday, payday, holidays, rain) from its
         // own past misses, and only when that clearly beats the plain forecast on recent dates. See ForecastLearner.
-        'learning' => (bool) env('FORECAST_LEARNING', true),
+        // Off by default: on this store's replay the corrections lowered accuracy on the dates they touched
+        // (81.8% against 83.3% without). Set FORECAST_LEARNING=true to try it again once more sales build up.
+        'learning' => (bool) env('FORECAST_LEARNING', false),
         // Accuracy the learner retries toward (0.9 = 90%): it tries more capable setups until it gets there or runs out
         'target_accuracy' => (float) env('FORECAST_TARGET_ACCURACY', 0.9),
         // 13th-month / Christmas bonus season: Dec pay-and-bonus weeks sell above the year's trend. With no

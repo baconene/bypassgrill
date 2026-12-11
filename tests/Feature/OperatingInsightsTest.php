@@ -200,7 +200,12 @@ class OperatingInsightsTest extends TestCase
         foreach (['learned_factor', 'learned_from', 'learner_setup', 'learner_accuracy_pct', 'saved_at'] as $name) {
             $this->assertArrayHasKey($name, $column);
         }
-        $this->assertSame('off', $june19[$column['learner_setup']], 'Too little history: the learner ran and stayed off');
+        $this->assertSame('disabled', $june19[$column['learner_setup']], 'The learner is off by default');
+        // Turned on, it runs, and with this little history stays off by its own check
+        config(['services.forecast.learning' => true]);
+        $this->artisan('forecast:replay', ['--fresh' => true])->assertSuccessful();
+        $this->assertSame('off', \Illuminate\Support\Facades\DB::table('production_forecast_snapshots')
+            ->where(['run_type' => 'replay', 'forecast_as_of' => '2026-06-19', 'service_date' => '2026-06-19'])->value('learner_setup'));
         $this->assertSame('', $june19[$column['learned_factor']]);
         $this->assertStringStartsWith('2026-11-28', $june19[$column['saved_at']]);
         $this->actingAs(User::factory()->create())->get('/api/v1/reports/predictions/export')->assertForbidden();

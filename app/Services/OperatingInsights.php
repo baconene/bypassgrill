@@ -215,10 +215,12 @@ class OperatingInsights
                 : ['factor' => 1.0, 'days' => 0, 'source' => 'off'];
             // Feedback correction learned from the forecast's own past misses, per factor (see ForecastLearner).
             // Sits on top of the simple methods only; the tuned 'factors'/'context' modes already weigh factors.
-            $validation['learner'] = config('services.forecast.learning', true) && in_array($validation['mode'], ['recency', 'level', 'baseline'], true)
+            $learning = (bool) config('services.forecast.learning', false);
+            $validation['learner'] = $learning && in_array($validation['mode'], ['recency', 'level', 'baseline'], true)
                 ? $this->learner->train($training, ['mode' => $validation['mode']] + ($validation['recency'] ?? []),
                     (float) config('services.forecast.target_accuracy', ForecastLearner::TARGET_ACCURACY))
-                : ['active' => false, 'reason' => 'Off for this forecast method.', 'weights' => [], 'factors' => []];
+                : ['active' => false, 'disabled' => !$learning, 'weights' => [], 'factors' => [],
+                    'reason' => $learning ? 'Off for this forecast method.' : 'Turned off in settings (FORECAST_LEARNING).'];
             $kinds = $validation['config'] === null ? [] : ProductionDemandModel::kinds($validation['config']['kinds']);
             $this->tuned[$key] = [$validation, $validation + [
                 'uplifts' => $kinds === [] ? [] : $this->model->uplifts($training, $kinds),
