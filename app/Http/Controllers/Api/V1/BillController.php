@@ -13,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class BillController extends Controller
@@ -114,6 +115,7 @@ class BillController extends Controller
         $data = $request->validate([
             'amount' => 'nullable|numeric|min:0.01',
             'notes' => 'nullable|string',
+            'payment_tender_id' => $this->paymentTenderRules(),
         ]);
 
         $paidAmount = isset($data['amount']) ? (float) $data['amount'] : (float) $bill->amount;
@@ -124,6 +126,7 @@ class BillController extends Controller
             abort_if(! $bill->is_active || $bill->due_date->toDateString() !== $expectedDue, 409, 'This payment has changed. Refresh and try again.');
             $ft = FinancialTransaction::create([
                 'type' => 'expense',
+                'payment_tender_id' => $data['payment_tender_id'],
                 'amount' => $paidAmount,
                 'description' => 'Bill: '.$bill->name,
                 'notes' => $data['notes'] ?? sprintf(
@@ -166,7 +169,10 @@ class BillController extends Controller
             return response()->json(['message' => 'This installment is already paid.'], 422);
         }
 
-        $data = $request->validate(['notes' => 'nullable|string']);
+        $data = $request->validate([
+            'notes' => 'nullable|string',
+            'payment_tender_id' => $this->paymentTenderRules(),
+        ]);
 
         DB::transaction(function () use ($bill, $installment, $data) {
             $bill = Bill::whereKey($bill->id)->lockForUpdate()->firstOrFail();
@@ -174,6 +180,7 @@ class BillController extends Controller
             abort_if($installment->paid_at !== null, 409, 'This installment is already paid.');
             $ft = FinancialTransaction::create([
                 'type' => 'expense',
+                'payment_tender_id' => $data['payment_tender_id'],
                 'amount' => (float) $installment->amount,
                 'description' => "Bill: {$bill->name} — Installment {$installment->installment_number}/{$bill->installment_count}",
                 'notes' => $data['notes'] ?? sprintf(
@@ -416,6 +423,11 @@ class BillController extends Controller
         $data = $request->validate(['months' => 'nullable|integer|in:6,12']);
 
         return response()->json((new BillSchedule)->report((int) ($data['months'] ?? 6)));
+    }
+
+    private function paymentTenderRules(): array
+    {
+        return ['bail', 'required', 'integer', Rule::exists('payment_tenders', 'id')->where('is_active', true)];
     }
 
     private function classificationRules(): array

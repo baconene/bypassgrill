@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Bill;
 use App\Models\BillInstallment;
+use App\Models\PaymentTender;
 use App\Models\User;
 use App\Services\BillSchedule;
 use Carbon\CarbonImmutable;
@@ -16,6 +17,8 @@ class BillsForecastTest extends TestCase
 {
     use RefreshDatabase;
 
+    private array $tender;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -25,6 +28,7 @@ class BillsForecastTest extends TestCase
         $user = User::factory()->create();
         $user->assignRole('admin');
         $this->actingAs($user);
+        $this->tender = ['payment_tender_id' => PaymentTender::create(['name' => 'Bill test tender', 'is_active' => true])->id];
         Bill::query()->delete(); // isolate the imported records from each test fixture
     }
 
@@ -34,6 +38,40 @@ class BillsForecastTest extends TestCase
             'name' => 'Same product', 'amount' => 100, 'frequency' => 'monthly',
             'due_date' => '2027-01-31', 'is_installment' => true, 'installment_count' => 3,
         ], $extra))->assertCreated()->json('data');
+    }
+
+    public function test_payment_endpoints_require_an_active_tender_before_mutating_bills(): void
+    {
+        $bill = Bill::create(['name' => 'Tender test bill', 'amount' => 50, 'frequency' => 'one_time', 'due_date' => '2027-01-31']);
+        $plan = $this->createPlan();
+        $installment = $plan['installments'][0]['id'];
+        $billPay = "/api/v1/bills/{$bill->id}/pay";
+        $installmentPay = "/api/v1/bills/{$plan['id']}/installments/$installment/pay";
+        $inactive = PaymentTender::create(['name' => 'Archived tender', 'is_active' => false]);
+        $gcash = PaymentTender::create(['name' => 'Bill test wallet', 'is_active' => true]);
+
+        foreach ([$billPay, $installmentPay] as $url) {
+            foreach ([[], ['payment_tender_id' => null], ['payment_tender_id' => $inactive->id], ['payment_tender_id' => 999999]] as $payload) {
+                $this->postJson($url, $payload)->assertUnprocessable()->assertJsonValidationErrors('payment_tender_id');
+            }
+        }
+
+        $this->assertDatabaseCount('financial_transactions', 0);
+        $this->assertDatabaseCount('bill_payments', 0);
+        $this->assertTrue($bill->fresh()->is_active);
+        $this->assertNull(BillInstallment::find($installment)->paid_at);
+
+        $this->postJson($billPay, $this->tender)->assertOk()->assertJsonPath('data.is_active', false);
+        $this->postJson($installmentPay, ['payment_tender_id' => $gcash->id])->assertOk();
+
+        $this->assertDatabaseHas('financial_transactions', [
+            'type' => 'expense', 'description' => 'Bill: Tender test bill', 'amount' => 50,
+            'payment_tender_id' => $this->tender['payment_tender_id'],
+        ]);
+        $this->assertDatabaseHas('financial_transactions', [
+            'id' => BillInstallment::find($installment)->financial_transaction_id,
+            'type' => 'expense', 'amount' => 33.34, 'payment_tender_id' => $gcash->id,
+        ]);
     }
 
     public function test_cent_exact_schedules_keep_month_end_and_purchase_identity(): void
@@ -52,14 +90,14 @@ class BillsForecastTest extends TestCase
         $plan = $this->createPlan(['due_date' => '2026-12-31']);
         $id = $plan['id'];
         $inst = $plan['installments'][1]['id'];
-        $this->postJson("/api/v1/bills/$id/installments/$inst/pay")->assertOk();
+        $this->postJson("/api/v1/bills/$id/installments/$inst/pay", $this->tender)->assertOk();
         $rows = $this->getJson('/api/v1/bills/dashboard?months=12')->assertOk()->json('entries');
         $this->assertNull($rows[0]['paid_at']);
         $this->assertSame('2026-12-31', $rows[0]['due_date']);
         $this->assertSame('2027-01-31', $rows[1]['paid_at']);
         $this->assertTrue($rows[1]['payment_date_known']);
         $this->assertEquals(66.67, collect($rows)->whereNull('paid_at')->sum('amount'));
-        $this->postJson("/api/v1/bills/$id/installments/$inst/pay")->assertStatus(422);
+        $this->postJson("/api/v1/bills/$id/installments/$inst/pay", $this->tender)->assertStatus(422);
         $this->assertDatabaseCount('financial_transactions', 1);
     }
 
@@ -67,7 +105,7 @@ class BillsForecastTest extends TestCase
     {
         $plan = $this->createPlan();
         foreach ($plan['installments'] as $inst) {
-            $this->postJson("/api/v1/bills/{$plan['id']}/installments/{$inst['id']}/pay")->assertOk();
+            $this->postJson("/api/v1/bills/{$plan['id']}/installments/{$inst['id']}/pay", $this->tender)->assertOk();
         }
         $rows = $this->getJson('/api/v1/bills/dashboard?months=12')->assertOk()->json('entries');
         $this->assertCount(3, $rows);
@@ -78,9 +116,9 @@ class BillsForecastTest extends TestCase
     public function test_recurring_payments_keep_due_history_and_anchor(): void
     {
         $bill = Bill::create(['name' => 'Rent', 'amount' => 50, 'frequency' => 'monthly', 'due_date' => '2027-01-31']);
-        $this->postJson("/api/v1/bills/{$bill->id}/pay")->assertOk()->assertJsonPath('data.due_date', '2027-02-28');
+        $this->postJson("/api/v1/bills/{$bill->id}/pay", $this->tender)->assertOk()->assertJsonPath('data.due_date', '2027-02-28');
         $this->putJson("/api/v1/bills/{$bill->id}", ['name' => 'Renamed rent', 'due_date' => '2027-02-28', 'frequency' => 'monthly'])->assertOk();
-        $this->postJson("/api/v1/bills/{$bill->id}/pay")->assertOk()->assertJsonPath('data.due_date', '2027-03-31');
+        $this->postJson("/api/v1/bills/{$bill->id}/pay", $this->tender)->assertOk()->assertJsonPath('data.due_date', '2027-03-31');
         $rows = $this->getJson('/api/v1/bills/dashboard?months=6')->json('entries');
         $this->assertSame(['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30', '2027-05-31', '2027-06-30'], array_column($rows, 'due_date'));
         $this->assertEquals(100, collect($rows)->whereNotNull('paid_at')->sum('amount'));
@@ -92,7 +130,7 @@ class BillsForecastTest extends TestCase
         $plan = $this->createPlan();
         $id = $plan['id'];
         $inst = $plan['installments'][0]['id'];
-        $this->postJson("/api/v1/bills/$id/installments/$inst/pay")->assertOk();
+        $this->postJson("/api/v1/bills/$id/installments/$inst/pay", $this->tender)->assertOk();
         $this->putJson("/api/v1/bills/$id", ['usage' => 'shared', 'business_percentage' => 37.5, 'is_estimated' => true])->assertOk();
         $this->postJson('/api/v1/bills/categories', ['name' => 'Equipment', 'bill_ids' => [$id]])->assertOk();
         $this->postJson('/api/v1/bills/categories', ['name' => 'Cooking equipment', 'previous_name' => 'Equipment'])->assertOk();
@@ -130,7 +168,7 @@ class BillsForecastTest extends TestCase
         $this->assertSame('2026-05-15', $fridge->installments->first()->due_date->toDateString());
         $this->assertSame('2027-04-15', $fridge->installments->last()->due_date->toDateString());
         $inst = $fridge->installments->last();
-        $this->postJson("/api/v1/bills/{$fridge->id}/installments/{$inst->id}/pay")->assertOk();
+        $this->postJson("/api/v1/bills/{$fridge->id}/installments/{$inst->id}/pay", $this->tender)->assertOk();
         $row = collect((new BillSchedule)->report(12)['entries'])->firstWhere('installment_id', $inst->id);
         $this->assertNotNull($row['paid_at']);
         $this->assertTrue($row['payment_date_known']);

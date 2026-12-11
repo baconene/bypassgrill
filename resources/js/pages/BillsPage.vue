@@ -15,7 +15,10 @@ import {
 } from 'lucide-vue-next';
 import { ref, computed, onMounted } from 'vue';
 import { toast } from 'vue-sonner';
+import BillPaymentTenderDialog from '@/components/BillPaymentTenderDialog.vue';
 import api from '@/utils/api';
+
+const billTenderDialog = ref<InstanceType<typeof BillPaymentTenderDialog> | null>(null);
 
 defineOptions({
     layout: {
@@ -691,18 +694,14 @@ const saveBill = async () => {
 };
 
 const payBill = async (bill: Bill) => {
-    if (
-        !confirm(
-            `Mark "${bill.name}" as paid?\n\nAmount: ${fmt(bill.amount)}\nThis records an expense and advances the due date.`,
-        )
-    ) {
-        return;
-    }
+    if (billPaying.value !== null || payingInstallmentId.value !== null) return;
+    const tenderId = await billTenderDialog.value?.choose(`${bill.name} · ${fmt(bill.amount)}`);
+    if (tenderId == null) return;
 
     billPaying.value = bill.id;
 
     try {
-        await api.post(`/api/v1/bills/${bill.id}/pay`);
+        await api.post(`/api/v1/bills/${bill.id}/pay`, { payment_tender_id: tenderId });
         toast.success('Bill marked as paid.');
         await reloadAll();
     } catch (err: any) {
@@ -713,19 +712,16 @@ const payBill = async (bill: Bill) => {
 };
 
 const payInstallment = async (bill: Bill, inst: BillInstallment) => {
-    if (
-        !confirm(
-            `Pay installment #${inst.installment_number} of "${bill.name}"?\n\nAmount: ${fmt(inst.amount)}\nDue: ${fmtDate(inst.due_date)}`,
-        )
-    ) {
-        return;
-    }
+    if (billPaying.value !== null || payingInstallmentId.value !== null) return;
+    const tenderId = await billTenderDialog.value?.choose(`${bill.name} · installment #${inst.installment_number} · ${fmt(inst.amount)}`);
+    if (tenderId == null) return;
 
     payingInstallmentId.value = inst.id;
 
     try {
         const res = await api.post(
             `/api/v1/bills/${bill.id}/installments/${inst.id}/pay`,
+            { payment_tender_id: tenderId },
         );
         const idx = bills.value.findIndex((b) => b.id === bill.id);
 
@@ -779,6 +775,7 @@ onMounted(async () => {
 </script>
 
 <template>
+    <BillPaymentTenderDialog ref="billTenderDialog" />
     <Head title="Bills & Payables" />
 
     <div class="bills-page">
