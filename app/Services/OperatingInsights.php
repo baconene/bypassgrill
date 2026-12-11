@@ -405,10 +405,16 @@ class OperatingInsights
             : null;
     }
 
-    public function warmForecastWeather(CarbonImmutable $now): void
+    /**
+     * Downloads the trading-hour weather of past service dates, 12 at a time, newest first. With $all, every
+     * date still missing is fetched in one go. Returns the number of service dates and how many have weather.
+     */
+    public function warmForecastWeather(CarbonImmutable $now, bool $all = false): array
     {
-        $history = $this->productionSales($this->sales($now->startOfDay()));
-        $this->weather->trainingWeather(array_reverse(array_keys($history)), $now);
+        $dates = array_reverse(array_keys($this->productionSales($this->sales($now->startOfDay()))));
+        $weather = $all ? $this->weather->serviceWeather($dates, $now) : $this->weather->trainingWeather($dates, $now);
+
+        return ['dates' => count($dates), 'with_weather' => count(array_filter($weather, fn ($day) => ($day['rainy_hours'] ?? null) !== null))];
     }
 
     private function productionSales(array $sales): array

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\Cache\Repository;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Pool;
 use Illuminate\Http\Client\Response;
@@ -38,7 +39,7 @@ class StoreWeather
     public function observedHours(CarbonImmutable $date, CarbonImmutable $now): array
     {
         $key = $date->toDateString();
-        $hours = Cache::get($this->observedKey($key));
+        $hours = $this->observed()->get($this->observedKey($key));
         if ($hours !== null) {
             return $hours;
         }
@@ -72,7 +73,7 @@ class StoreWeather
             $hours = array_fill_keys($dates, $forecastHours);
         } else {
             foreach ($dates as $date) {
-                $cached = Cache::get($this->observedKey($date));
+                $cached = $this->observed()->get($this->observedKey($date));
                 if ($cached === null) {
                     $missing[] = $date;
                 } else {
@@ -131,6 +132,12 @@ class StoreWeather
         return $result;
     }
 
+    /** Observed weather lives in its own store, so clearing the app cache does not wipe the history */
+    private function observed(): Repository
+    {
+        return Cache::store('weather');
+    }
+
     private function observedKey(string $date): string
     {
         return 'pos-weather:observed:'.config('services.store_weather.coordinates').':'.$date;
@@ -146,7 +153,7 @@ class StoreWeather
     private function cacheObservations(string $date, array $hours, CarbonImmutable $now): void
     {
         $ttl = $hours === [] ? 900 : ($date < $now->subDays(2)->toDateString() ? 365 * 86400 : 1800);
-        Cache::put($this->observedKey($date), $hours, $ttl);
+        $this->observed()->put($this->observedKey($date), $hours, $ttl);
     }
 
     private function url(string $dates): string

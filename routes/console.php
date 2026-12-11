@@ -13,8 +13,9 @@ Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
 
-Artisan::command('forecast:backfill-weather', function (OperatingInsights $insights) {
-    $insights->warmForecastWeather(CarbonImmutable::now(StoreWeather::TIMEZONE));
+Artisan::command('forecast:backfill-weather {--all : Fetch every missing date now instead of 12 at a time}', function (OperatingInsights $insights) {
+    $result = $insights->warmForecastWeather(CarbonImmutable::now(StoreWeather::TIMEZONE), (bool) $this->option('all'));
+    $this->info("{$result['with_weather']} of {$result['dates']} service dates have observed weather.");
 })->purpose('Cache trading-hour weather for historical production forecasts');
 
 Schedule::command('forecast:backfill-weather')->hourly()->withoutOverlapping();

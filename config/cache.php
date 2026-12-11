@@ -47,6 +47,17 @@ return [
             'lock_table' => env('DB_CACHE_LOCK_TABLE'),
         ],
 
+        // Observed store weather: a year of hourly history that is slow to download again (12 dates every
+        // 10 minutes), kept apart from the default store so `cache:clear` / `optimize:clear` leaves it alone
+        'weather' => [
+            'driver' => env('WEATHER_CACHE_DRIVER', 'database'),
+            'connection' => env('DB_CACHE_CONNECTION'),
+            'table' => 'weather_cache',
+            'lock_connection' => env('DB_CACHE_LOCK_CONNECTION'),
+            'lock_table' => env('DB_CACHE_LOCK_TABLE'),
+            'serialize' => false,
+        ],
+
         'file' => [
             'driver' => 'file',
             'path' => storage_path('framework/cache/data'),
