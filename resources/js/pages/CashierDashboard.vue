@@ -81,6 +81,13 @@ const props = defineProps<{ categories: Category[]; products: Product[] }>()
 const cartStore = useCartStore()
 const page = usePage()
 const user = computed(() => page.props.auth?.user)
+// Order numbers in Pending Payments open the order page; its back button returns to the POS.
+const canViewOrders = computed(() => {
+    const auth = page.props.auth as { roles?: string[]; permissions?: string[] } | undefined
+
+    return !!auth?.roles?.includes('admin') || !!auth?.permissions?.includes('view orders')
+})
+const orderDetailHref = (id: number) => `/orders/${id}?back=${encodeURIComponent(window.location.pathname + window.location.search)}`
 
 const selectedCategoryId = ref<number | null>(null)
 const searchQuery = ref('')
@@ -1397,7 +1404,13 @@ onBeforeUnmount(() => {
                             >
                                 <div class="flex-1 min-w-0">
                                     <div class="flex items-center gap-2 flex-wrap">
-                                        <span class="text-sm font-bold">#{{ order.id }}</span>
+                                        <InertiaLink
+                                            v-if="canViewOrders"
+                                            :href="orderDetailHref(order.id)"
+                                            class="pos-order-link text-sm font-bold"
+                                            :aria-label="`Open order #${order.id} details`"
+                                        >#{{ order.id }}<ArrowUpRight :size="13" aria-hidden="true" /></InertiaLink>
+                                        <span v-else class="text-sm font-bold">#{{ order.id }}</span>
                                         <span class="text-xs bg-muted rounded-full px-2 py-0.5 capitalize">
                                             {{ order.order_type.replace('_', ' ') }}
                                         </span>
@@ -2055,4 +2068,19 @@ onBeforeUnmount(() => {
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 .drawer-enter-active, .drawer-leave-active { transition: transform 0.28s ease; }
 .drawer-enter-from, .drawer-leave-to { transform: translateX(100%); }
+/* Order number in Pending Payments: reads as a link to the order page. */
+.pos-order-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-height: 32px;
+    color: #ad3b19;
+    text-decoration: underline;
+    text-decoration-color: #c3441c66;
+    text-underline-offset: 3px;
+}
+.pos-order-link:hover {
+    color: #8f2f12;
+    text-decoration-color: currentColor;
+}
 </style>
