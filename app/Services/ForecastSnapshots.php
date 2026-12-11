@@ -108,7 +108,7 @@ class ForecastSnapshots
                 'level' => 'weekday-level-v4',
                 'baseline' => 'weekday-baseline-v1',
                 default => 'weekday-context-v1',
-            },
+            }.(!empty($forecast['model']['learner']['active']) ? '+learn' : ''),
             'used_context' => $forecast['model']['use_context'],
             'special_day' => $day['special_day'] ?? null,
             'uplift' => $day['uplift'] ?? null,

@@ -204,6 +204,7 @@ class OperatingInsightsTest extends TestCase
             app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
             app(\App\Services\StockSignals::class),
             app(\App\Services\HrisStaffing::class), app(\App\Services\ServiceDayNotes::class),
+            app(\App\Services\ForecastLearner::class),
         );
         $tune = new \ReflectionMethod($model, 'tune');
         $history = [];
@@ -225,6 +226,7 @@ class OperatingInsightsTest extends TestCase
             app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
             app(\App\Services\StockSignals::class),
             app(\App\Services\HrisStaffing::class), app(\App\Services\ServiceDayNotes::class),
+            app(\App\Services\ForecastLearner::class),
         );
         [$v4] = $tune->invoke($level, $history);
         $this->assertSame($v4['level_mae'] <= $v4['weekday_mae'] * 1.03 ? 'level' : 'baseline', $v4['mode']);
@@ -234,6 +236,7 @@ class OperatingInsightsTest extends TestCase
             app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
             app(\App\Services\StockSignals::class),
             app(\App\Services\HrisStaffing::class), app(\App\Services\ServiceDayNotes::class),
+            app(\App\Services\ForecastLearner::class),
         );
         [$baseline] = $tune->invoke($plain, $history);
         $this->assertSame('baseline', $baseline['mode']);
@@ -245,6 +248,7 @@ class OperatingInsightsTest extends TestCase
             app(\App\Services\StoreWeather::class), app(\App\Services\ProductionDemandModel::class), app(\App\Services\HolidayCalendar::class),
             app(\App\Services\StockSignals::class),
             app(\App\Services\HrisStaffing::class), app(\App\Services\ServiceDayNotes::class),
+            app(\App\Services\ForecastLearner::class),
         );
         [$auto] = $tune->invoke($fresh, $history);
         $this->assertSame('factors', $auto['mode']);

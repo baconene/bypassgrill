@@ -19,6 +19,7 @@ type Day = {
     net_sales_samples: { date: string; net_sales: number; condition: 'clear' | 'cloud' | 'rain' | null; rain_mm: number | null; rainy_hours: number | null; near_payday: boolean }[];
     products: { id: number; name: string; suggested: number; busy: number; sold_out_days: number }[];
     forecast_rainy_hours: number | null; rain_factor: number | null;
+    learned_factor?: number | null; learned_from?: string[];
     money: { food_cost: number; gross_profit: number; after_expenses: number | null; below_break_even: boolean } | null;
     stock: {
         short: { id: number; name: string; unit: string; on_hand: number; needed: number; short: number; action: 'buy' | 'make'; cost: number }[];
@@ -39,9 +40,19 @@ type Model = {
     rain?: { factor: number; days: number };
     season?: { factor: number; days: number; source: 'off' | 'starting' | 'learned' };
     settings: string | null; tested_settings: number; forced_baseline?: boolean;
+    learner?: Learner;
+};
+type Learner = {
+    active: boolean; reason: string | null; dates: number; holdout?: number; base_mae: number | null; learned_mae: number | null;
+    gain_pct?: number; rounds: number; factors: { factor: string; label: string; effect_pct: number; dates: number }[];
 };
 const specialLabel: Record<SpecialDay, string> = {
     thirteenth_month: '13th-month / bonus season', payday_long_weekend: 'Payday + long weekend', long_weekend: 'Long weekend', holiday: 'Holiday', near_payday: 'Near payday',
+};
+const learnedLabels = (keys: string[] | undefined) => (keys ?? []).map((k) => learnerLabel[k] ?? k).join(', ') || 'overall level';
+const learnerLabel: Record<string, string> = {
+    base: 'overall level', 'wd:5': 'Fridays', 'wd:6': 'Saturdays', 'wd:7': 'Sundays', near_payday: 'near payday', holiday: 'holiday',
+    long_weekend: 'long weekend', payday_long_weekend: 'payday long weekend', rain: 'rainy evening',
 };
 const pct = (uplift: number) => `${uplift >= 1 ? '+' : '−'}${Math.round(Math.abs(uplift - 1) * 100)}%`;
 const modelLabel = {
@@ -147,6 +158,9 @@ onUnmounted(() => scope.abort());
                 <p v-if="day.rain_factor !== null" class="rounded-md border border-[#b9cbd8] bg-[#e8eff4] p-3 text-sm">
                     <strong>Rain expected all evening</strong> ({{ day.forecast_rainy_hours }} service hours with a likely chance of rain).
                     Past nights like this sold about {{ pct(day.rain_factor) }}, so sales and prep below are lowered to match. Check the sky before prepping the last batch.</p>
+                <p v-if="day.learned_factor != null && Math.abs(day.learned_factor - 1) >= 0.01" class="rounded-md border border-[#ded7cb] bg-[#fffcf6] p-3 text-sm">
+                    <strong>Learned correction {{ pct(day.learned_factor) }}.</strong>
+                    The forecast checks itself against what actually sold and has learned that dates like this ({{ learnedLabels(day.learned_from) }}) usually land {{ day.learned_factor > 1 ? 'higher' : 'lower' }}, so sales and prep are adjusted.</p>
                 <p v-else-if="day.forecast_rainy_hours !== null && day.forecast_rainy_hours >= 3" class="text-sm text-[#68665f]">
                     Rain likely for {{ day.forecast_rainy_hours }} service hours. A few rainy hours have not lowered sales before; rain through the whole evening has.</p>
                 <dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -173,6 +187,8 @@ onUnmounted(() => scope.abort());
                         <p v-if="model.season && model.season.factor > 1">13th-month / bonus season: {{ model.season.source === 'learned' ? `learned ${pct(model.season.factor)} from ${model.season.days} past December dates` : `a set ${pct(model.season.factor)} until December sales build up history` }}.</p>
                         <p v-if="model.rain && model.rain.days">Rain through the service hours ({{ model.rain.days }} past nights) has meant sales about {{ pct(model.rain.factor) }} against the forecast; applied when the hourly forecast expects it.</p>
                         <p v-if="model.sold_out_days">{{ model.sold_out_days }} past service dates sold out of something with service time left.</p>
+                        <p v-if="model.learner && model.learner.active">Self-correcting: replayed {{ model.learner.dates }} past dates, compared each forecast with actual sales and adjusted the factors over {{ model.learner.rounds }} rounds until it stopped improving. On the last {{ model.learner.holdout }} dates it cut the average error from {{ pesos.format(model.learner.base_mae!) }} to {{ pesos.format(model.learner.learned_mae!) }} ({{ model.learner.gain_pct }}% better)<template v-if="model.learner.factors.length">. Learned: {{ model.learner.factors.slice(0, 4).map((f) => `${f.label} ${f.effect_pct > 0 ? '+' : '−'}${Math.abs(Math.round(f.effect_pct))}%`).join(' · ') }}</template>.</p>
+                        <p v-else-if="model.learner && model.learner.reason">Self-correction is off: {{ model.learner.reason }}</p>
                         <p v-if="model.tested_settings">Tuned on your sales: {{ model.tested_settings }} settings tested; a setting is used only if it beats the weekday average by at least 3%.</p>
                     </template>
                     <p v-if="model.test_days && model.weekday_mae !== null && model.context_mae !== null">

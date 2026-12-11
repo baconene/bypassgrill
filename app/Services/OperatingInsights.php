@@ -17,6 +17,7 @@ class OperatingInsights
         private StockSignals $stock,
         private HrisStaffing $staffing,
         private ServiceDayNotes $notes,
+        private ForecastLearner $learner,
     ) {}
 
     public function forecast(CarbonImmutable $now): array
@@ -64,7 +65,7 @@ class OperatingInsights
             }
 
             // Prep follows the sales forecast: a special-day uplift, or the recent trend against the weekday average
-            $scale = ($point['uplift'] ?? 1.0) * ($point['trend'] ?? 1.0) * ($point['rain_factor'] ?? 1.0);
+            $scale = ($point['uplift'] ?? 1.0) * ($point['trend'] ?? 1.0) * ($point['rain_factor'] ?? 1.0) * ($point['learned_factor'] ?? 1.0);
             // A sold-out day recorded what stock allowed, so read it as at least a busy day for that product
             $soldOutUnits = fn (int $productId, array $daily) => $this->uncapSoldOut($productId, $daily, $soldOut);
             $stockWeights = array_intersect_key($weights, $unitHistory);
@@ -113,6 +114,8 @@ class OperatingInsights
                 'uplift' => $point['uplift'],
                 'forecast_rainy_hours' => $point['forecast_rainy_hours'],
                 'rain_factor' => $point['rain_factor'],
+                'learned_factor' => $point['learned_factor'],
+                'learned_from' => $point['learned_from'],
                 'money' => StockSignals::dayMoney($salesEstimate, $economics),
                 'net_sales_samples' => array_values($weekday),
                 'products' => $products,
@@ -210,6 +213,11 @@ class OperatingInsights
             $validation['season'] = (float) ($season['uplift'] ?? 1.0) > 1.0
                 ? $this->model->seasonalUplift($training, 'thirteenth_month', (float) $season['uplift'], $validation['recency']['half_life'] ?? 21)
                 : ['factor' => 1.0, 'days' => 0, 'source' => 'off'];
+            // Feedback correction learned from the forecast's own past misses, per factor (see ForecastLearner).
+            // Sits on top of the simple methods only; the tuned 'factors'/'context' modes already weigh factors.
+            $validation['learner'] = config('services.forecast.learning', true) && in_array($validation['mode'], ['recency', 'level', 'baseline'], true)
+                ? $this->learner->train($training, ['mode' => $validation['mode']] + ($validation['recency'] ?? []))
+                : ['active' => false, 'reason' => 'Off for this forecast method.', 'weights' => [], 'factors' => []];
             $kinds = $validation['config'] === null ? [] : ProductionDemandModel::kinds($validation['config']['kinds']);
             $this->tuned[$key] = [$validation, $validation + [
                 'uplifts' => $kinds === [] ? [] : $this->model->uplifts($training, $kinds),
@@ -311,8 +319,18 @@ class OperatingInsights
         // Rain expected through the service hours: lower the estimate by what such nights have sold, once there
         // are enough of them. Only with a live hourly forecast; replays never see the weather ahead of time.
         $forecastRainyHours = $hasLiveWeather ? ($weather['rainy_hours'] ?? null) : null;
+        // The learned correction for this date's factors. When it has learned rain itself, the separate rain
+        // factor below is skipped so rain is not counted twice.
+        $learner = $fit['learner'] ?? ['active' => false];
+        $features = ForecastLearner::features($target->dayOfWeekIso, $nearPayday, $special, $forecastRainyHours);
+        $learnedFactor = null;
+        if ($salesEstimate !== null && !empty($learner['active'])) {
+            $learnedFactor = $this->learner->correction($learner, $features);
+            $salesEstimate = round($salesEstimate * $learnedFactor, 2);
+        }
+        $learnerHasRain = !empty($learner['active']) && isset($learner['weights']['rain']);
         $rainFactor = null;
-        if ($salesEstimate !== null && $forecastRainyHours !== null && $forecastRainyHours >= ProductionDemandModel::WET_HOURS
+        if ($salesEstimate !== null && !$learnerHasRain && $forecastRainyHours !== null && $forecastRainyHours >= ProductionDemandModel::WET_HOURS
             && ($fit['rain']['days'] ?? 0) >= 3 && $fit['rain']['factor'] < 1) {
             $rainFactor = $fit['rain']['factor'];
             $salesEstimate = round($salesEstimate * $rainFactor, 2);
@@ -336,6 +354,8 @@ class OperatingInsights
             'uplift' => $uplift,
             'forecast_rainy_hours' => $forecastRainyHours,
             'rain_factor' => $rainFactor,
+            'learned_factor' => $learnedFactor,
+            'learned_from' => $learnedFactor === null ? [] : array_values(array_filter($features, fn ($f) => isset($learner['weights'][$f]))),
             'model' => $fit['mode'],
         ];
     }

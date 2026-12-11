@@ -44,6 +44,9 @@ return [
     ],
 
     'forecast' => [
+        // Feedback learning: the forecast corrects itself per factor (weekday, payday, holidays, rain) from its
+        // own past misses, and only when that clearly beats the plain forecast on recent dates. See ForecastLearner.
+        'learning' => (bool) env('FORECAST_LEARNING', true),
         // 13th-month / Christmas bonus season: Dec pay-and-bonus weeks sell above the year's trend. With no
         // December history the forecast has nothing to learn from, so it applies this starting uplift to dates in
         // the window below; once there are 3+ past December dates it learns the real uplift instead. Set the
