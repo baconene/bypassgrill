@@ -312,7 +312,7 @@ function insertMediaUrl(url: string) {
 
     <!-- ── Full-screen HTML editor ────────────────────────────────────────── -->
     <Teleport to="body">
-        <div v-if="modalOpen" class="fixed inset-0 z-50 flex flex-col bg-background">
+        <div v-if="modalOpen" class="settings-theme fixed inset-0 z-50 flex flex-col bg-background">
 
             <!-- Header bar -->
             <div class="flex items-center justify-between border-b px-5 py-3 shrink-0">
@@ -411,7 +411,7 @@ function insertMediaUrl(url: string) {
     <!-- ── Media picker modal ─────────────────────────────────────────────── -->
     <Teleport to="body">
         <div v-if="showMediaPicker"
-            class="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+            class="settings-theme fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
             <div class="w-full max-w-3xl rounded-2xl bg-background shadow-2xl border border-border flex flex-col max-h-[80vh]">
                 <div class="flex items-center justify-between border-b px-5 py-4 shrink-0">
                     <h3 class="font-bold">Media Library</h3>

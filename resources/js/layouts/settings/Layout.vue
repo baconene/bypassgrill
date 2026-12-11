@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/sheet';
 import { useCurrentUrl } from '@/composables/useCurrentUrl';
 import type { Auth } from '@/types';
+import '../../../css/settings-theme.css';
 
 const groups = [
     {
@@ -188,23 +189,24 @@ watch(currentUrl, () => {
 </script>
 
 <template>
-    <div class="mx-auto w-full max-w-7xl min-w-0 px-3 py-3 sm:px-5 sm:py-4">
+    <div class="settings-theme settings-page flex min-w-0 flex-col">
+    <div class="mx-auto w-full max-w-7xl min-w-0 px-3 py-4 sm:px-5 sm:py-6">
         <div
-            class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2 sm:pb-3"
+            class="mb-4 flex flex-wrap items-end justify-between gap-3 border-b border-[#ded7cb] pb-3 sm:pb-4"
         >
-            <h1
-                class="flex items-center gap-2 text-lg font-semibold tracking-tight"
-            >
-                <Settings
-                    class="size-4 text-muted-foreground"
-                    aria-hidden="true"
-                />
-                Settings
-            </h1>
+            <div class="min-w-0">
+                <p class="settings-eyebrow">
+                    <Settings class="size-3.5" aria-hidden="true" />
+                    BYPASS GRILL / SETTINGS
+                </p>
+                <h1 class="settings-title">
+                    {{ currentItem?.title ?? 'Settings' }}<em>.</em>
+                </h1>
+            </div>
 
             <Sheet v-model:open="open">
                 <SheetTrigger
-                    class="flex min-h-11 max-w-full items-center gap-2 rounded-md border bg-card px-3 text-left text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
+                    class="flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-[#ded7cb] bg-[#fffcf6] px-3 text-left text-sm font-medium outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
                     :aria-label="`Switch settings section. Current: ${currentItem?.title ?? 'Settings'}`"
                 >
                     <component
@@ -221,7 +223,7 @@ watch(currentUrl, () => {
 
                 <SheetContent
                     side="bottom"
-                    class="max-h-[85dvh] gap-2 rounded-t-xl px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
+                    class="settings-theme max-h-[85dvh] gap-2 rounded-t-xl bg-[#fffcf6] px-4 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))]"
                 >
                     <SheetTitle class="pr-8 text-base"
                         >Settings sections</SheetTitle
@@ -244,7 +246,7 @@ watch(currentUrl, () => {
 
         <div class="grid min-w-0 gap-4 xl:grid-cols-[12rem_minmax(0,1fr)]">
             <aside
-                class="sticky top-3 hidden max-h-[calc(100dvh-1.5rem)] self-start rounded-lg border bg-card p-2 xl:flex xl:flex-col"
+                class="sticky top-3 hidden max-h-[calc(100dvh-1.5rem)] self-start settings-nav-card p-2 xl:flex xl:flex-col"
             >
                 <SettingsNavigation
                     :groups="visibleGroups"
@@ -258,5 +260,6 @@ watch(currentUrl, () => {
                 <slot />
             </section>
         </div>
+    </div>
     </div>
 </template>

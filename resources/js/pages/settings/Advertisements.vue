@@ -231,7 +231,7 @@ const others  = computed(() => props.advertisements.filter(a => a.type === 'anno
 
     <!-- ── Create / Edit Modal ─────────────────────────────────────────────── -->
     <Teleport to="body">
-        <div v-if="showModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div v-if="showModal" class="settings-theme fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
             <div class="w-full max-w-lg rounded-xl bg-background shadow-2xl border border-border">
                 <div class="flex items-center justify-between border-b px-5 py-4">
                     <h2 class="font-bold">{{ editing ? 'Edit Advertisement' : 'New Advertisement' }}</h2>

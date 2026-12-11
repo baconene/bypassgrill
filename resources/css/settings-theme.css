@@ -1,0 +1,99 @@
+/* Dashboard theme for every Settings screen: cream paper, ink text, grill
+   orange accents, always light. The shadcn tokens are redefined here, so
+   pages built on bg-background / text-muted-foreground / bg-primary follow
+   without touching their markup. The `dark:` variant in app.css skips
+   anything inside .settings-theme, so the app's dark mode cannot leak in.
+   Teleported dialogs and the section sheet carry the class themselves. */
+.settings-theme {
+    --background: #fffcf6;
+    --foreground: #24231e;
+    --card: #fffcf6;
+    --card-foreground: #24231e;
+    --popover: #fffcf6;
+    --popover-foreground: #24231e;
+    --primary: #c3441c;
+    --primary-foreground: #ffffff;
+    --secondary: #f1eddf;
+    --secondary-foreground: #24231e;
+    --muted: #f1eddf;
+    --muted-foreground: #68665f;
+    --accent: #f2e5d8;
+    --accent-foreground: #24231e;
+    --destructive: #b42318;
+    --destructive-foreground: #ffffff;
+    --border: #ded7cb;
+    --input: #ded7cb;
+    --ring: #c3441c;
+    color-scheme: light;
+    color: var(--foreground);
+    font-family: Arial, Helvetica, sans-serif;
+}
+.settings-page {
+    background: #f6f2e9;
+    min-height: 100%;
+}
+.settings-theme input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']),
+.settings-theme select,
+.settings-theme textarea {
+    background-color: #ffffff;
+    color: #24231e;
+    -webkit-text-fill-color: #24231e;
+    border-color: #ded7cb;
+}
+.settings-theme input::placeholder,
+.settings-theme textarea::placeholder {
+    color: #a8a192;
+    -webkit-text-fill-color: #a8a192;
+}
+.settings-theme input[type='checkbox'],
+.settings-theme input[type='radio'] {
+    accent-color: #c3441c;
+}
+.settings-theme :focus-visible {
+    outline-color: #c3441c;
+}
+/* Table headers and striped rows read as the dashboard's sand tone. */
+.settings-theme thead {
+    background: #f6f2e9;
+}
+.settings-theme th {
+    color: #68665f;
+    letter-spacing: 0.6px;
+}
+
+/* Header motif shared with Dashboard and Reservations. */
+.settings-eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 1.6px;
+    color: #ad3b19;
+}
+.settings-title {
+    margin-top: 6px;
+    font-size: clamp(26px, 6vw, 36px);
+    font-weight: 850;
+    letter-spacing: -1.2px;
+    line-height: 1.05;
+    color: #24231e;
+}
+.settings-title em {
+    font-family: Georgia, 'Times New Roman', serif;
+    font-weight: 400;
+    color: #ad3b19;
+}
+.settings-nav-card {
+    background: #fffcf6;
+    border: 1px solid #ded7cb;
+    border-radius: 8px;
+}
+/* The current section gets the dashboard's ink pill. */
+.settings-theme a[aria-current='page'].settings-nav-link {
+    background: #24231e;
+    color: #ffffff;
+}
+.settings-theme a[aria-current='page'].settings-nav-link svg {
+    color: #ffb35c;
+}

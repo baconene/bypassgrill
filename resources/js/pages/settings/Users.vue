@@ -138,22 +138,65 @@ const submitForm = () => {
     <Head title="User Management" />
 
     <div class="space-y-6">
-        <div class="flex items-start justify-between">
-            <div>
+        <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="min-w-0 flex-1">
                 <h2 class="text-base font-semibold">User Management</h2>
                 <p class="text-sm text-muted-foreground mt-0.5">Manage staff accounts and role assignments. Users can hold multiple roles simultaneously.</p>
             </div>
             <button
                 @click="openCreateModal"
-                class="flex items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-bold text-primary-foreground hover:bg-primary/90"
+                class="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-sm font-bold whitespace-nowrap text-primary-foreground hover:bg-primary/90 active:scale-95"
             >
                 <UserPlus class="h-4 w-4" />
                 Add User
             </button>
         </div>
 
+        <!-- Users: cards on phones, where the five-column table cannot fit -->
+        <ul class="space-y-2 sm:hidden">
+            <li v-for="user in users" :key="user.id" class="rounded-xl border bg-card p-3 shadow-sm">
+                <div class="flex items-center gap-3">
+                    <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 text-sm font-bold text-primary">
+                        {{ user.name.charAt(0).toUpperCase() }}
+                    </div>
+                    <div class="min-w-0 flex-1">
+                        <p class="truncate font-bold">
+                            {{ user.name }}
+                            <span v-if="user.id === currentUserId" class="text-xs font-normal text-muted-foreground">(you)</span>
+                        </p>
+                        <p class="truncate text-xs text-muted-foreground">{{ user.email }}</p>
+                    </div>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-1">
+                    <span
+                        v-for="role in user.roles" :key="role"
+                        :class="['rounded-full px-2 py-0.5 text-xs font-semibold capitalize', roleBadgeColor(role)]"
+                    >{{ role }}</span>
+                    <span v-if="user.roles.length === 0" class="text-xs text-muted-foreground italic">No roles</span>
+                </div>
+                <div class="mt-3 flex items-center gap-2 border-t pt-3">
+                    <span class="flex-1 text-xs text-muted-foreground">Joined {{ user.created_at }}</span>
+                    <button
+                        class="flex min-h-11 items-center gap-1.5 rounded-lg border px-3 text-xs font-bold hover:bg-muted"
+                        @click="openRoleModal(user)"
+                    >
+                        <Shield class="h-3.5 w-3.5" /> Roles
+                    </button>
+                    <button
+                        v-if="user.id !== currentUserId"
+                        class="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50"
+                        :aria-label="`Delete ${user.name}`"
+                        @click="deleteUser(user)"
+                    >
+                        <Trash2 class="h-4 w-4" />
+                    </button>
+                </div>
+            </li>
+            <li v-if="users.length === 0" class="rounded-xl border bg-card px-4 py-10 text-center text-muted-foreground">No users found.</li>
+        </ul>
+
         <!-- Users table -->
-        <div class="rounded-xl border bg-card shadow-sm overflow-hidden">
+        <div class="hidden overflow-x-auto rounded-xl border bg-card shadow-sm sm:block">
             <table class="w-full text-sm">
                 <thead class="bg-muted/50 text-muted-foreground text-xs uppercase tracking-wide">
                     <tr>
@@ -229,7 +272,7 @@ const submitForm = () => {
 
     <!-- ── Edit Roles Modal ──────────────────────────────────────────────────── -->
     <Teleport to="body">
-        <div v-if="editingUser" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div v-if="editingUser" class="settings-theme fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
             <div class="w-full max-w-md rounded-xl bg-background shadow-xl">
                 <div class="flex items-center justify-between border-b p-4">
                     <div>
@@ -318,7 +361,7 @@ const submitForm = () => {
 
     <!-- ── Create User Modal ─────────────────────────────────────────────────── -->
     <Teleport to="body">
-        <div v-if="showCreateModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div v-if="showCreateModal" class="settings-theme fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
             <div class="w-full max-w-md rounded-xl bg-background shadow-xl">
                 <div class="flex items-center justify-between border-b p-4">
                     <h2 class="font-semibold text-base flex items-center gap-2">

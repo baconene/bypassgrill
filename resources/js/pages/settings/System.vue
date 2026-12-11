@@ -224,7 +224,7 @@ function executeFactoryReset() {
 
     <!-- ── Transaction Reset Modal ───────────────────────────────────────────── -->
     <Teleport to="body">
-        <div v-if="showResetModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div v-if="showResetModal" class="settings-theme fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
             <div class="w-full max-w-md rounded-xl bg-background shadow-2xl border border-red-200">
                 <div class="flex items-center justify-between border-b border-red-200 p-4 bg-red-50 dark:bg-red-950/30 rounded-t-xl">
                     <div class="flex items-center gap-2">
@@ -271,7 +271,7 @@ function executeFactoryReset() {
 
     <!-- ── Factory Reset Modal ───────────────────────────────────────────────── -->
     <Teleport to="body">
-        <div v-if="showFactoryModal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+        <div v-if="showFactoryModal" class="settings-theme fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
             <div class="w-full max-w-md rounded-xl bg-background shadow-2xl border-2 border-gray-900 dark:border-red-800">
                 <div class="flex items-center justify-between border-b border-gray-800 dark:border-red-800 p-4 bg-gray-900 dark:bg-red-950/60 rounded-t-xl">
                     <div class="flex items-center gap-2">

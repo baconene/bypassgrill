@@ -261,7 +261,7 @@ const filtered = computed(() => {
 
     <!-- ── Image Preview Modal ─────────────────────────────────────────────── -->
     <Teleport to="body">
-        <div v-if="preview" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" @click.self="preview = null">
+        <div v-if="preview" class="settings-theme fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" @click.self="preview = null">
             <div class="relative max-w-4xl w-full">
                 <button @click="preview = null"
                     class="absolute -top-10 right-0 text-white/70 hover:text-white rounded-full p-1">

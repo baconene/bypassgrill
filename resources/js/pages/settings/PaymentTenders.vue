@@ -262,7 +262,7 @@ const remove = async (id: number) => {
         <Transition name="fade">
             <div
                 v-if="showForm"
-                class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+                class="settings-theme fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
                 @click.self="showForm = false"
             >
                 <div class="w-full max-w-sm rounded-2xl bg-background shadow-2xl">

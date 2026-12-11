@@ -64,7 +64,7 @@ const filteredGroups = computed(() => {
         >
             <div v-for="group in filteredGroups" :key="group.label">
                 <p
-                    class="px-2.5 py-1 text-xs font-semibold text-muted-foreground"
+                    class="px-2.5 py-1 text-[10px] font-extrabold tracking-[1.4px] text-[#ad3b19] uppercase"
                 >
                     {{ group.label }}
                 </p>
@@ -75,7 +75,7 @@ const filteredGroups = computed(() => {
                             :aria-current="
                                 item.href === currentPath ? 'page' : undefined
                             "
-                            class="flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:bg-primary/10 aria-[current=page]:font-semibold xl:min-h-8"
+                            class="settings-nav-link flex min-h-11 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:font-bold xl:min-h-8"
                             @click="emit('select', item.href)"
                         >
                             <component
