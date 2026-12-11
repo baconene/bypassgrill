@@ -45,6 +45,8 @@ type Model = {
 type Learner = {
     active: boolean; reason: string | null; dates: number; holdout?: number; base_mae: number | null; learned_mae: number | null;
     gain_pct?: number; rounds: number; factors: { factor: string; label: string; effect_pct: number; dates: number }[];
+    accuracy?: number; base_accuracy?: number; target?: number; target_met?: boolean;
+    attempts?: { name: string; label: string; accuracy: number }[];
 };
 const specialLabel: Record<SpecialDay, string> = {
     thirteenth_month: '13th-month / bonus season', payday_long_weekend: 'Payday + long weekend', long_weekend: 'Long weekend', holiday: 'Holiday', near_payday: 'Near payday',
@@ -189,6 +191,10 @@ onUnmounted(() => scope.abort());
                         <p v-if="model.sold_out_days">{{ model.sold_out_days }} past service dates sold out of something with service time left.</p>
                         <p v-if="model.learner && model.learner.active">Self-correcting: replayed {{ model.learner.dates }} past dates, compared each forecast with actual sales and adjusted the factors over {{ model.learner.rounds }} rounds until it stopped improving. On the last {{ model.learner.holdout }} dates it cut the average error from {{ pesos.format(model.learner.base_mae!) }} to {{ pesos.format(model.learner.learned_mae!) }} ({{ model.learner.gain_pct }}% better)<template v-if="model.learner.factors.length">. Learned: {{ model.learner.factors.slice(0, 4).map((f) => `${f.label} ${f.effect_pct > 0 ? '+' : '−'}${Math.abs(Math.round(f.effect_pct))}%`).join(' · ') }}</template>.</p>
                         <p v-else-if="model.learner && model.learner.reason">Self-correction is off: {{ model.learner.reason }}</p>
+                        <p v-if="model.learner && model.learner.accuracy != null && model.learner.target != null">
+                            <strong :class="model.learner.target_met ? 'text-[#2f6b3a]' : 'text-[#ad3b19]'">Accuracy {{ model.learner.accuracy }}%</strong> on the last {{ model.learner.holdout }} dates (target {{ model.learner.target }}%<template v-if="model.learner.active && model.learner.base_accuracy != null">; {{ model.learner.base_accuracy }}% before correcting</template>).
+                            <template v-if="model.learner.attempts && model.learner.attempts.length > 1"> Retried {{ model.learner.attempts.length }} setups: {{ model.learner.attempts.map((a) => `${a.label} ${a.accuracy}%`).join(' → ') }}.</template>
+                            <template v-if="!model.learner.target_met"> Not there yet: the rest is day-to-day swing the recorded factors do not explain. It keeps retrying as new sales come in.</template></p>
                         <p v-if="model.tested_settings">Tuned on your sales: {{ model.tested_settings }} settings tested; a setting is used only if it beats the weekday average by at least 3%.</p>
                     </template>
                     <p v-if="model.test_days && model.weekday_mae !== null && model.context_mae !== null">

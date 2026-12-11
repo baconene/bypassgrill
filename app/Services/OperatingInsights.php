@@ -216,7 +216,8 @@ class OperatingInsights
             // Feedback correction learned from the forecast's own past misses, per factor (see ForecastLearner).
             // Sits on top of the simple methods only; the tuned 'factors'/'context' modes already weigh factors.
             $validation['learner'] = config('services.forecast.learning', true) && in_array($validation['mode'], ['recency', 'level', 'baseline'], true)
-                ? $this->learner->train($training, ['mode' => $validation['mode']] + ($validation['recency'] ?? []))
+                ? $this->learner->train($training, ['mode' => $validation['mode']] + ($validation['recency'] ?? []),
+                    (float) config('services.forecast.target_accuracy', ForecastLearner::TARGET_ACCURACY))
                 : ['active' => false, 'reason' => 'Off for this forecast method.', 'weights' => [], 'factors' => []];
             $kinds = $validation['config'] === null ? [] : ProductionDemandModel::kinds($validation['config']['kinds']);
             $this->tuned[$key] = [$validation, $validation + [
@@ -322,7 +323,7 @@ class OperatingInsights
         // The learned correction for this date's factors. When it has learned rain itself, the separate rain
         // factor below is skipped so rain is not counted twice.
         $learner = $fit['learner'] ?? ['active' => false];
-        $features = ForecastLearner::features($target->dayOfWeekIso, $nearPayday, $special, $forecastRainyHours);
+        $features = ForecastLearner::features($target->dayOfWeekIso, $nearPayday, $special, $forecastRainyHours, $learner['feature_set'] ?? 'basic');
         $learnedFactor = null;
         if ($salesEstimate !== null && !empty($learner['active'])) {
             $learnedFactor = $this->learner->correction($learner, $features);
