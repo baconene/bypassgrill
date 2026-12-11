@@ -48,6 +48,14 @@ class PrintJobService
             'attempts'       => 1,
         ]);
 
+        // Save first so the job id can travel with the receipt: the printer phone
+        // claims a job by id, which stops two phones printing it and lets a phone
+        // that missed the live event pick it up from the queue. Best-effort: a
+        // missing table must not block printing.
+        try {
+            $job->save();
+        } catch (\Throwable) { /* table missing — print without an id */ }
+
         $delivered = false;
 
         // ── Pusher Channels — direct SDK (the actual print; independent of the DB) ──
@@ -64,7 +72,7 @@ class PrintJobService
 
                 // Single event only — Android binds to both names, so sending
                 // both would cause the receipt to print twice.
-                $pusher->trigger($channel, 'print', ['receipt' => $receiptPayload]);
+                $pusher->trigger($channel, 'print', ['receipt' => $receiptPayload, 'job_id' => $job->id]);
 
                 $delivered = true;
             }
@@ -95,8 +103,14 @@ class PrintJobService
             }
         } catch (\Throwable) { /* non-critical */ }
 
-        // Persist the tracking record — never block printing on a write failure
-        // (e.g. print_jobs table not migrated yet).
+        // Update the tracking record — never block printing on a write failure.
+        // A phone may already have claimed it (status printed) in the meantime.
+        if ($job->exists) {
+            $job->refresh();
+        }
+        if ($job->status !== 'pending') {
+            return $job;
+        }
         $job->status        = $delivered ? 'sent' : 'failed';
         $job->sent_at       = $delivered ? now() : null;
         $job->failed_reason = $delivered ? null : 'No delivery channel configured.';

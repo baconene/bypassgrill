@@ -11,6 +11,7 @@ use App\Models\Order;
 use App\Models\PaymentTender;
 use App\Models\Product;
 use App\Models\Reservation;
+use App\Models\PrintJob;
 use App\Models\PrintServiceSetting;
 use App\Services\DepositReconciliation;
 use App\Services\DepositSnapshot;
@@ -28,6 +29,9 @@ use Illuminate\Support\Str;
 
 class MobilePosController extends Controller
 {
+    /** How far back a printer phone catches up on print requests it missed */
+    private const PRINT_CATCH_UP_MINUTES = 15;
+
     public function login(Request $request): JsonResponse {
         $data=$request->validate(['email'=>'required|email','password'=>'required|string']);
         $user=\App\Models\User::where('email',$data['email'])->first();
@@ -137,6 +141,31 @@ class MobilePosController extends Controller
         $job=app(PrintJobService::class)->queueForOrder($order);
         abort_if($job->status==='failed',422,$job->failed_reason?:'Online printing is not configured.');
         return response()->json(['id'=>$job->id,'status'=>$job->status],201);
+    }
+
+    /**
+     * Print requests the printer phone has not printed yet. Pusher does not keep
+     * messages, so a phone whose connection dropped (screen off, app in the
+     * background, weak signal) catches up from here. Only recent jobs: a receipt
+     * from an hour ago printing out of nowhere would confuse the counter.
+     */
+    public function printJobsPending(Request $request): JsonResponse {
+        $this->authenticate($request);
+        $jobs=PrintJob::whereIn('status',['pending','sent'])->where('created_at','>=',now()->subMinutes(self::PRINT_CATCH_UP_MINUTES))->orderBy('id')->limit(20)->get(['id','order_id','receipt_data','created_at']);
+        return response()->json($jobs->map(fn($j)=>['id'=>$j->id,'order_id'=>$j->order_id,'receipt'=>$j->receipt_data,'created_at'=>$j->created_at])->values());
+    }
+    /** Atomically takes a job for this phone's printer; 409 when another phone already took it */
+    public function printJobClaim(Request $request,int $id): JsonResponse {
+        $this->authenticate($request);
+        $won=PrintJob::whereKey($id)->whereIn('status',['pending','sent'])->where('created_at','>=',now()->subMinutes(self::PRINT_CATCH_UP_MINUTES))->update(['status'=>'printed','printed_at'=>now(),'failed_reason'=>null]);
+        abort_unless($won,409,'This receipt was already printed by another device.');
+        return response()->json(['id'=>$id,'status'=>'printed']);
+    }
+    /** The claimed print failed on the printer: record why so it shows on the web */
+    public function printJobFailed(Request $request,int $id): JsonResponse {
+        $this->authenticate($request);$d=$request->validate(['reason'=>'nullable|string|max:255']);
+        PrintJob::whereKey($id)->update(['status'=>'failed','printed_at'=>null,'failed_reason'=>$d['reason']??'Printer error']);
+        return response()->json(['id'=>$id,'status'=>'failed']);
     }
 
     public function reservationIndex(Request $request): JsonResponse {

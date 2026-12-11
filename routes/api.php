@@ -35,6 +35,9 @@ Route::prefix('v1/mobile-pos')->group(function () {
     Route::put('/orders/{id}', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderUpdate']);
     Route::post('/orders/{id}/cancel', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderCancel']);
     Route::post('/orders/{id}/print', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderPrint']);
+    Route::get('/print-jobs/pending', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'printJobsPending']);
+    Route::post('/print-jobs/{id}/claim', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'printJobClaim'])->whereNumber('id');
+    Route::post('/print-jobs/{id}/failed', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'printJobFailed'])->whereNumber('id');
     Route::post('/number-pool', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'numberPool']);
     Route::get('/user', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'userInfo']);
     Route::get('/reservations', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'reservationIndex']);

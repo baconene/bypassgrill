@@ -41,8 +41,13 @@ async function sendToPrinter(data:any,override?:PrintSettings){const s=await con
 export async function testPrint(){return sendToPrinter({qr_url:SITE_URL,order:{number:'TEST',type:'Test print',cashier:await posCashier().catch(()=>null)},items:[{name:'Test Item',qty:1,price:1,total:1}],totals:{subtotal:1,discount:0,total:1},payment:{method:'Cash',amount:1,change:0}})}
 
 export type PrintRoute='device'|'online';
-/** True when this device has a live Bluetooth link to its printer (one quick connect attempt to the saved printer if the link is closed) */
-async function directPrinterReady(){if(await isBluetoothPrinterConnected())return true;const s=await getPrintSettings(),local=await getLocalPrinter(),address=local?.address||s?.print_bluetooth_address;if(!address)return false;try{return(await connectBluetoothPrinter(address)).success}catch{return false}}
+/**
+ * True when this device has a live Bluetooth link to its printer (one quick connect attempt if the link is closed).
+ * The quick connect only uses a printer chosen ON THIS PHONE. The web default address is shared by every phone, so
+ * using it here let a phone that only sends print requests (phone B) grab the printer from the station phone
+ * (phone A) the moment A's link went idle, after which A could no longer print anything.
+ */
+async function directPrinterReady(){if(await isBluetoothPrinterConnected())return true;const local=await getLocalPrinter(),address=local?.address;if(!address)return false;try{return(await connectBluetoothPrinter(address)).success}catch{return false}}
 async function queueOnlinePrint(ref:{serverId?:string|null;localId?:string|null}){if(!await isOnline())throw new Error('No printer is connected to this device and there is no internet for online printing. Connect the printer in Printer Settings.');let id=ref.serverId||null;if(!id&&ref.localId){await SyncService.syncCheckoutNow(ref.localId).catch(()=>{});const db=await database(),row=await db.getFirstAsync<any>('SELECT server_id FROM orders WHERE id=?',ref.localId);id=row?.server_id?String(row.server_id):null}if(!id)throw new Error('No printer is connected and this order has not synced to the server yet, so it cannot be sent to online printing. Connect the printer or sync, then try again.');const r=await api('/orders/'+id+'/print',{method:'POST',body:'{}'}),j:any=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.message??'Unable to send the receipt to online printing.')}
 /**
  * Prints a POS receipt. If this device is connected to the printer the receipt goes straight to it over Bluetooth
@@ -52,6 +57,21 @@ async function queueOnlinePrint(ref:{serverId?:string|null;localId?:string|null}
 export async function printOrder(data:any,ref:{serverId?:string|null;localId?:string|null}):Promise<{route:PrintRoute}>{const s=await getPrintSettings();if(!(await effectivePrintPrefs()).enabled)throw new Error('Printing is turned off. Turn on Printing in Printer Settings.');if(await directPrinterReady()){try{const qr_url=data.qr_url??await resolveQrUrl(ref.serverId).catch(()=>null),cashier=data.order?.cashier??await posCashier().catch(()=>null),off=data.order?.ref??await localOfflineNumber(ref.localId).catch(()=>null);await sendToPrinter({...data,qr_url,order:{...(data.order||{}),cashier,number:ref.serverId??off??data.order?.number,ref:ref.serverId?off:null}});return{route:'device'}}catch(e){if(!await isOnline())throw e}}await queueOnlinePrint(ref);return{route:'online'}}
 export const printRouteMessage=(r:{route:PrintRoute})=>r.route==='device'?'Receipt printed on the printer connected to this device.':'No printer is connected to this device, so the receipt was sent to the online print queue.';
 
-/** Receipt pushed from the web (Pusher "print" event). Printed only if this device has its printer connected. */
-let incoming=Promise.resolve();
-export function printIncomingReceipt(receipt:any){const job=incoming.then(async()=>{if(!(await effectivePrintPrefs()).enabled)return{printed:false,reason:'Printing is turned off on this device'};if(!(await directPrinterReady()))return{printed:false,reason:'No printer connected to this device'};await sendToPrinter(receipt);return{printed:true}});incoming=job.then(()=>{},()=>{});return job}
+/**
+ * Print request from another device or the web (live Pusher event, or caught up from the server queue).
+ * Printed only if this device has its printer connected. A request with a job id is claimed on the server first,
+ * so it prints exactly once even if it arrives twice (live + catch-up) or two phones have printers.
+ */
+let incoming=Promise.resolve();const handled=new Set<number>();
+export type IncomingResult={printed:boolean;reason?:string};
+export function printIncomingReceipt(receipt:any,jobId?:number|null):Promise<IncomingResult>{const job=incoming.then(async():Promise<IncomingResult>=>{
+  if(jobId&&handled.has(jobId))return{printed:false,reason:'Already printed here'};
+  if(!(await effectivePrintPrefs()).enabled)return{printed:false,reason:'Printing is turned off on this device'};
+  if(!(await directPrinterReady()))return{printed:false,reason:'No printer connected to this device'};
+  if(jobId){const r=await api('/print-jobs/'+jobId+'/claim',{method:'POST',body:'{}'});handled.add(jobId);if(r.status===409)return{printed:false,reason:'Printed by another device'};if(!r.ok){handled.delete(jobId);throw new Error('Could not take the print request (HTTP '+r.status+')')}}
+  try{await sendToPrinter(receipt)}catch(e:any){if(jobId)await api('/print-jobs/'+jobId+'/failed',{method:'POST',body:JSON.stringify({reason:String(e?.message??e).slice(0,250)})}).catch(()=>{});throw e}
+  return{printed:true}});incoming=job.then(()=>{},()=>{});return job}
+/** True when this phone is set up as a print station: printing on and a printer chosen or connected here */
+export async function isPrintStation(){if(!(await effectivePrintPrefs()).enabled)return false;return !!(await getLocalPrinter())?.address||await isBluetoothPrinterConnected()}
+/** Requests this phone missed while its live connection was down. Returns them oldest first. */
+export async function fetchPendingPrintJobs():Promise<{id:number;receipt:any}[]>{if(!await isOnline())return[];const r=await api('/print-jobs/pending');if(!r.ok)return[];const j:any=await r.json().catch(()=>[]);return Array.isArray(j)?j.filter((x:any)=>x?.id&&x?.receipt&&!handled.has(Number(x.id))):[]}
