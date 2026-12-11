@@ -195,6 +195,14 @@ class OperatingInsightsTest extends TestCase
         $this->assertSame(['2026-06-19', 'Friday'], array_slice($june19, 0, 2));
         $this->assertEquals(2000, $june19[8]);
         $this->assertSame('hit', $june19[12]);
+        // It also shows what the learner did and when each forecast was saved, so a re-run can be told apart
+        $column = array_flip($lines[0]);
+        foreach (['learned_factor', 'learned_from', 'learner_setup', 'learner_accuracy_pct', 'saved_at'] as $name) {
+            $this->assertArrayHasKey($name, $column);
+        }
+        $this->assertSame('off', $june19[$column['learner_setup']], 'Too little history: the learner ran and stayed off');
+        $this->assertSame('', $june19[$column['learned_factor']]);
+        $this->assertStringStartsWith('2026-11-28', $june19[$column['saved_at']]);
         $this->actingAs(User::factory()->create())->get('/api/v1/reports/predictions/export')->assertForbidden();
     }
 

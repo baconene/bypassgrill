@@ -95,6 +95,12 @@ class ForecastSnapshots
 
     private function snapshotRows(array $forecast, string $asOf, CarbonImmutable $now, string $type): array
     {
+        $learner = $forecast['model']['learner'] ?? null;
+        // Which learner setup ran: its name when it went live, 'off' when it did not, null when it never ran
+        $setup = $learner === null || !array_key_exists('dates', $learner) ? null
+            : (!empty($learner['active']) ? ($learner['setup'] ?? 'basic') : 'off');
+        $accuracy = isset($learner['accuracy']) ? (float) $learner['accuracy'] : null;
+
         return array_map(fn ($day) => [
             'run_type' => $type,
             'forecast_as_of' => $asOf,
@@ -121,6 +127,10 @@ class ForecastSnapshots
             'rain_chance' => $day['rain_chance'],
             'forecast_rainy_hours' => $day['forecast_rainy_hours'] ?? null,
             'rain_factor' => $day['rain_factor'] ?? null,
+            'learned_factor' => $day['learned_factor'] ?? null,
+            'learned_from' => empty($day['learned_from']) ? null : substr(implode(',', $day['learned_from']), 0, 120),
+            'learner_setup' => $setup,
+            'learner_accuracy' => $accuracy,
             'tolerance_pct' => self::TOLERANCE,
         ], $forecast['month']);
     }
@@ -171,7 +181,8 @@ class ForecastSnapshots
         yield ['service_date', 'weekday', 'special_day', 'holiday', 'forecast_as_of', 'forecast', 'range_low', 'range_high', 'actual',
             'actual_minus_forecast', 'weekday_average', 'weekday_average_error', 'result', 'days_from_payday',
             'rain_chance_pct', 'observed_rain_mm', 'observed_condition', 'sold_out', 'training_days', 'model',
-            'forecast_rainy_hours', 'rain_factor', ...ServiceDayFeatures::COLUMNS];
+            'forecast_rainy_hours', 'rain_factor', 'learned_factor', 'learned_from', 'learner_setup', 'learner_accuracy_pct', 'saved_at',
+            ...ServiceDayFeatures::COLUMNS];
         foreach ($this->predictionQuery($type, $asOf)->orderBy('snapshots.service_date')->orderBy('snapshots.forecast_as_of')->cursor() as $row) {
             $date = CarbonImmutable::parse($row->service_date, StoreWeather::TIMEZONE);
             yield [
@@ -181,6 +192,7 @@ class ForecastSnapshots
                 $row->rain_chance, $row->observed_rain_mm, $row->observed_condition,
                 $row->sold_out === null ? '' : ((bool) $row->sold_out ? 'yes' : 'no'), $row->sample_days, $row->model_version,
                 $row->forecast_rainy_hours ?? '', $row->rain_factor ?? '',
+                $row->learned_factor ?? '', $row->learned_from ?? '', $row->learner_setup ?? '', $row->learner_accuracy ?? '', $row->captured_at ?? '',
                 ...array_values(array_replace($blank, $features[substr((string) $row->service_date, 0, 10)] ?? [])),
             ];
         }
@@ -254,6 +266,10 @@ class ForecastSnapshots
             'sold_out' => isset($row->sold_out) ? (bool) $row->sold_out : null,
             'forecast_rainy_hours' => isset($row->forecast_rainy_hours) ? (int) $row->forecast_rainy_hours : null,
             'rain_factor' => isset($row->rain_factor) ? (float) $row->rain_factor : null,
+            'learned_factor' => isset($row->learned_factor) ? (float) $row->learned_factor : null,
+            'learned_from' => isset($row->learned_from) ? explode(',', $row->learned_from) : [],
+            'learner_setup' => $row->learner_setup ?? null,
+            'learner_accuracy' => isset($row->learner_accuracy) ? (float) $row->learner_accuracy : null,
         ];
     }
 

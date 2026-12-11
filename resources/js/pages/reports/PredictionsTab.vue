@@ -12,6 +12,7 @@ type Prediction = {
     observed_rain_mm: number | null; weather_source: 'forecast' | 'history' | 'unavailable';
     sold_out?: boolean | null;
     forecast_rainy_hours?: number | null; rain_factor?: number | null;
+    learned_factor?: number | null; learner_setup?: string | null; learner_accuracy?: number | null;
     note?: { tags: string[]; note: string | null; unusual: boolean } | null;
 };
 type NoteOption = { key: string; label: string; leaves_out: boolean };
@@ -317,7 +318,9 @@ function trace(name: 'estimate' | 'actual') {
                         {{ row.rain_chance === null ? '—' : Math.round(row.rain_chance) + '%' }} ·
                         Observed rain {{ row.observed_rain_mm === null ? '—' : row.observed_rain_mm + ' mm' }}<template v-if="row.sold_out"> ·
                         <strong class="text-[#ad3b19]">Sold out</strong></template><template v-if="row.rain_factor"> ·
-                        Rain all evening expected ({{ row.forecast_rainy_hours }} h), lowered {{ pct(row.rain_factor) }}</template>
+                        Rain all evening expected ({{ row.forecast_rainy_hours }} h), lowered {{ pct(row.rain_factor) }}</template><template v-if="row.learned_factor"> ·
+                        Learned correction {{ pct(row.learned_factor) }}</template><template v-if="row.learner_accuracy != null"> ·
+                        Learner {{ row.learner_setup === 'off' ? 'off' : row.learner_setup }}, {{ row.learner_accuracy }}% on recent dates</template>
                     </p>
                     <p v-if="row.note && editing !== row.date" class="mt-2 rounded bg-[#f6f2e9] p-2 text-xs">
                         <strong>Night note:</strong> {{ row.note.tags.map(noteLabel).join(', ') }}<template v-if="row.note.note"> — {{ row.note.note }}</template>
