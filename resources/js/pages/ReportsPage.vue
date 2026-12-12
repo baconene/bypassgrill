@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, nextTick } from 'vue'
 import { Head, router } from '@inertiajs/vue3'
 import { toast } from 'vue-sonner'
+import BillPaymentTenderDialog from '@/components/BillPaymentTenderDialog.vue'
 import api from '@/utils/api'
 import {
     BarChart3, Download, RefreshCw, TrendingUp, TrendingDown,
@@ -16,6 +17,8 @@ import AnalyticsTab from '@/pages/reports/AnalyticsTab.vue'
 import ProductSalesDetail from '@/pages/reports/ProductSalesDetail.vue'
 import SalesInsightsTab from '@/pages/reports/SalesInsightsTab.vue'
 import ServingTimeTab from '@/pages/reports/ServingTimeTab.vue'
+
+const billTenderDialog = ref<InstanceType<typeof BillPaymentTenderDialog> | null>(null)
 
 defineOptions({
     layout: {
@@ -1211,10 +1214,13 @@ const saveBill = async () => {
 }
 
 const payBill = async (bill: Bill) => {
-    if (!confirm(`Mark "${bill.name}" as paid?\n\nAmount: ${fmt(bill.amount)}\nThis records an expense and advances the due date.`)) return
+    if (billPaying.value !== null || payingInstallmentId.value !== null) return
+    const tenderId = await billTenderDialog.value?.choose(`${bill.name} · ${fmt(bill.amount)}`)
+    if (tenderId == null) return
+
     billPaying.value = bill.id
     try {
-        await api.post(`/api/v1/bills/${bill.id}/pay`)
+        await api.post(`/api/v1/bills/${bill.id}/pay`, { payment_tender_id: tenderId })
         toast.success('Bill marked as paid.')
         await loadBills(); await loadForecast()
     } catch (err: any) {
@@ -1225,10 +1231,13 @@ const payBill = async (bill: Bill) => {
 }
 
 const payInstallment = async (bill: Bill, inst: BillInstallment) => {
-    if (!confirm(`Pay installment #${inst.installment_number} of "${bill.name}"?\n\nAmount: ${fmt(inst.amount)}\nDue: ${inst.due_date}`)) return
+    if (billPaying.value !== null || payingInstallmentId.value !== null) return
+    const tenderId = await billTenderDialog.value?.choose(`${bill.name} · installment #${inst.installment_number} · ${fmt(inst.amount)}`)
+    if (tenderId == null) return
+
     payingInstallmentId.value = inst.id
     try {
-        const res = await api.post(`/api/v1/bills/${bill.id}/installments/${inst.id}/pay`)
+        const res = await api.post(`/api/v1/bills/${bill.id}/installments/${inst.id}/pay`, { payment_tender_id: tenderId })
         const idx = bills.value.findIndex(b => b.id === bill.id)
         if (idx !== -1) bills.value[idx] = res.data.data
         await loadForecast()
@@ -1372,6 +1381,7 @@ onMounted(async () => {
 </script>
 
 <template>
+    <BillPaymentTenderDialog ref="billTenderDialog" />
     <Head title="Reports" />
 
     <div class="rpt-theme rpt-page space-y-5" :class="{ 'bills-report': tab === 'bills' }">

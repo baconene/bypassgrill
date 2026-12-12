@@ -3,6 +3,7 @@ import type { ApexOptions } from 'apexcharts';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import VueApexCharts from 'vue3-apexcharts';
+import BillPaymentTenderDialog from '@/components/BillPaymentTenderDialog.vue';
 import api from '@/utils/api';
 import {
     allocation,
@@ -17,6 +18,8 @@ import {
     within,
 } from '@/utils/billForecast';
 import type { BillPayment } from '@/utils/billForecast';
+const billTenderDialog = ref<InstanceType<typeof BillPaymentTenderDialog> | null>(null);
+
 const props = defineProps<{ revision: unknown }>();
 const emit = defineEmits<{ changed: []; filter: [ids: number[] | null] }>();
 interface Report {
@@ -605,11 +608,11 @@ async function saveClassification() {
     }
 }
 async function pay(r: BillPayment) {
-    if (
-        !confirm(`Record payment of ${money(cents(r.amount))} for ${r.name}?`)
-    ) {
-        return;
-    }
+    if (saving.value) return;
+    const tenderId = await billTenderDialog.value?.choose(
+        `${r.name} · ${money(cents(r.amount))}`,
+    );
+    if (tenderId == null) return;
 
     saving.value = true;
 
@@ -618,6 +621,7 @@ async function pay(r: BillPayment) {
             r.installment_id
                 ? `/api/v1/bills/${r.bill_id}/installments/${r.installment_id}/pay`
                 : `/api/v1/bills/${r.bill_id}/pay`,
+            { payment_tender_id: tenderId },
         );
         await load();
         emit('changed');
@@ -630,6 +634,7 @@ async function pay(r: BillPayment) {
 }
 </script>
 <template>
+    <BillPaymentTenderDialog ref="billTenderDialog" />
     <section
         class="bill-dashboard space-y-5"
         aria-label="Bills and cash forecast"
