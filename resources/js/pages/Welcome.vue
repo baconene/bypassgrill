@@ -447,8 +447,8 @@ const year = new Date().getFullYear();
     background: #ffd447;
 }
 .home .btn-fire {
-    /* ends on the darker grill orange so the white label keeps 4.5:1 across most of the button */
-    background: linear-gradient(135deg, #ff7a3d, #c3441c 55%);
+    /* only the corner glows; from 38% on it is grill orange, so the white label keeps 4.5:1 (4.9:1 on #c3441c) */
+    background: linear-gradient(135deg, #e4561f 0%, #c3441c 38%);
     color: #fffcf6;
     box-shadow: 0 10px 28px -12px #ef5b2acc;
 }

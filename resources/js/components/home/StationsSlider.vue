@@ -351,6 +351,8 @@ const hazes = [0, 1, 2];
         radial-gradient(circle at 74% 50%, #ef5b2a 0 6px, transparent 8px),
         radial-gradient(circle at 90% 65%, #ff8a4c 0 5px, transparent 7px),
         #0d0c0a;
+    /* soft edge so the haze fades into the coal bed instead of meeting a hard line */
+    box-shadow: 0 -36px 40px 6px #0d0c0a;
 }
 /* Smoke: slow grey-blue haze bands plus a few soft puffs, fading out toward the coals */
 .st-haze-wrap {

@@ -263,7 +263,7 @@ const starterTotal = computed(() => (props.page.kind === 'starter' ? props.page.
 /* Phone chapter page: photo banner over the list */
 .bp-banner {
     position: relative;
-    height: 200px;
+    height: 230px;
     overflow: hidden;
     border-radius: 16px 16px 0 0;
     background:
@@ -279,9 +279,9 @@ const starterTotal = computed(() => (props.page.kind === 'starter' ? props.page.
     object-fit: cover;
 }
 .bp-banner img.is-cutout {
-    inset: 6% 20% 22%;
-    width: 60%;
-    height: 72%;
+    inset: 4% 22% 44%;
+    width: 56%;
+    height: 52%;
     object-fit: contain;
     filter: drop-shadow(0 18px 22px #000000aa);
 }

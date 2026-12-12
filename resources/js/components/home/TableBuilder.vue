@@ -185,7 +185,7 @@ const categoryThumb = (c: HomeCategory) => c.products.find((p) => p.visual) ?? c
         <!-- Phones: the receipt sits far below the list, so a slim bar keeps the running total in reach -->
         <Transition name="tb-bar">
             <div v-if="count" class="tb-bar" data-anim="table-bar">
-                <span class="tb-bar-count" aria-live="polite">{{ count }} {{ count === 1 ? 'item' : 'items' }} on your table</span>
+                <span class="tb-bar-count">{{ count }} {{ count === 1 ? 'item' : 'items' }}<span class="sr-only"> on your table</span></span>
                 <b class="tb-bar-total display">{{ peso(total) }}</b>
                 <button type="button" class="tb-bar-btn" @click="emit('openBag')">View order <ChevronUp :size="16" aria-hidden="true" /></button>
             </div>
