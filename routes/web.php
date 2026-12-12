@@ -16,6 +16,8 @@ use App\Http\Controllers\ParcelPageController;
 use App\Http\Controllers\WelcomeController;
 
 Route::get('/', [WelcomeController::class, 'index'])->name('home');
+// The previous homepage, set aside when the new one launched
+Route::get('/classic', [WelcomeController::class, 'classic'])->name('home.classic');
 
 // Public, read-only training pages. Screenshots contain fictional sample data.
 Route::inertia('/demo/functionality', 'DemoFunctionality')->name('demo.functionality');

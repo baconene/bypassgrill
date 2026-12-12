@@ -13,6 +13,17 @@ class WelcomeController extends Controller
 {
     public function index(): Response
     {
+        return Inertia::render('Welcome', $this->props());
+    }
+
+    /** The previous homepage, kept at /classic */
+    public function classic(): Response
+    {
+        return Inertia::render('WelcomeClassic', $this->props());
+    }
+
+    private function props(): array
+    {
         $active = Advertisement::active()->get();
 
         // Lazy so the welcome page's polling partial reloads only rebuild the menu
@@ -43,7 +54,7 @@ class WelcomeController extends Controller
             ->orderBy('display_order')
             ->get(['key', 'label', 'content', 'position']);
 
-        return Inertia::render('Welcome', [
+        return [
             'canRegister'      => Features::enabled(Features::registration()),
             'banners'          => $active->where('type', 'banner')->values(),
             'promos'           => $active->where('type', 'promo')->values(),
@@ -62,6 +73,6 @@ class WelcomeController extends Controller
                 ->mapWithKeys(fn ($path) => [
                     pathinfo($path, PATHINFO_FILENAME) => '/images/menu/3d/'.basename($path),
                 ]),
-        ]);
+        ];
     }
 }

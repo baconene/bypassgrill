@@ -46,4 +46,14 @@ class WelcomePageTest extends TestCase
         $this->get('/')->assertOk()->assertInertia(fn ($page) => $page
             ->where('models.test-dish', '/images/menu/3d/test-dish.glb'));
     }
+
+    public function test_the_previous_homepage_is_kept_at_classic_with_the_same_data(): void
+    {
+        File::put($this->cutout, 'image');
+
+        $this->get('/classic')->assertOk()->assertInertia(fn ($page) => $page
+            ->component('WelcomeClassic')
+            ->has('categories')
+            ->where('cutouts.test-dish', '/images/menu/cutouts/test-dish.webp'));
+    }
 }

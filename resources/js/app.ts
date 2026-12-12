@@ -19,6 +19,7 @@ createInertiaApp({
             case name === 'DemoFunctionality':
                 return null;
             case name === 'Welcome':
+            case name === 'WelcomeClassic':
                 return null;
             case name === 'Menu':
                 return null;
