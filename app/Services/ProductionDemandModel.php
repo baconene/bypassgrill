@@ -283,14 +283,14 @@ class ProductionDemandModel
      *
      * @return array{factor: float, days: int}
      */
-    public function rainFactor(array $days, int $halfLife = 21): array
+    public function rainFactor(array $days, int $halfLife = 21, int $wetHours = self::WET_HOURS): array
     {
         $wet = [];
         $past = [];
         foreach ($days as $date => $day) {
             if (($day['rainy_hours'] ?? null) !== null && count($past) >= 6
                 && ($estimate = $this->recencyEstimate($past, $day['weekday'], (string) $date, $halfLife)) > 0
-                && $day['rainy_hours'] >= self::WET_HOURS) {
+                && $day['rainy_hours'] >= $wetHours) {
                 $wet[] = $day['net_sales'] / $estimate;
             }
             $past[$date] = $day;

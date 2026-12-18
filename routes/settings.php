@@ -85,6 +85,12 @@ Route::middleware(['auth'])->group(function () {
     Route::delete('settings/holidays/{holiday}', [\App\Http\Controllers\Settings\HolidaySettingsController::class, 'destroy'])
         ->name('settings.holidays.destroy')->middleware('role:admin');
 
+    Route::middleware('role:admin')->controller(\App\Http\Controllers\Settings\ForecastSettingsController::class)->group(function () {
+        Route::get('settings/predictions', 'edit')->name('settings.predictions');
+        Route::patch('settings/predictions', 'update')->name('settings.predictions.update');
+        Route::post('settings/predictions/compare', 'compare')->middleware('throttle:20,1')->name('settings.predictions.compare');
+    });
+
     Route::get('settings/accounting', [\App\Http\Controllers\Settings\AccountingSettingsController::class, 'edit'])
         ->name('settings.accounting')
         ->middleware('role:admin');

@@ -20,7 +20,7 @@ type SpecialDay = 'thirteenth_month' | 'payday_long_weekend' | 'long_weekend' | 
 type Report = {
     hits: number; misses: number; no_estimate: number; in_range: number; ranged: number; mean_error: number | null; mean_bias: number | null; baseline_mean_error: number | null;
     sold_out?: number; sold_out_misses?: number; note_options?: NoteOption[];
-    first_run: string | null; last_run: string | null; run_days: number; tolerance_pct: number; can_run_replay: boolean;
+    first_run: string | null; last_run: string | null; run_days: number; tolerance_pct: number; scored_tolerance_min?: number | null; scored_tolerance_max?: number | null; can_run_replay: boolean;
     predictions: { data: Prediction[]; current_page: number; last_page: number };
 };
 
@@ -274,7 +274,7 @@ function trace(name: 'estimate' | 'actual') {
                 Forecasts made on {{ dayLabel(asOf) }} are for that day and the days after it, which haven't been scored yet.
                 Pick an earlier date, or use <button type="button" class="text-[#ad3b19] underline" @click="asOf = ''; page = 1">latest per service date</button>
                 to see how each day's forecast turned out.</p>
-            <p class="text-sm text-muted-foreground">A hit is within {{ report.tolerance_pct }}% of the estimate. The likely range is where most past days landed around a similar forecast, so it shows how far a normal day can swing.
+            <p class="text-sm text-muted-foreground">A hit is within {{ report.scored_tolerance_min ?? report.tolerance_pct }}<template v-if="report.scored_tolerance_max != null && report.scored_tolerance_max !== report.scored_tolerance_min">–{{ report.scored_tolerance_max }}</template>% of the estimate (threshold saved with each forecast). The likely range is where most past days landed around a similar forecast, so it shows how far a normal day can swing.
                 {{ report.no_estimate }} completed dates had sales but too little history for an estimate. Days the store was closed are left out of training and scoring.
                 <template v-if="report.sold_out"> {{ report.sold_out }} scored dates sold out of something with service time left ({{ report.sold_out_misses }} of them misses): sales there were capped by stock, not demand.</template></p>
             <div v-if="chartAmounts.length" class="min-w-0 rounded-lg border bg-card p-4">

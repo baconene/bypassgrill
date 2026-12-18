@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ForecastSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -40,6 +41,7 @@ class ForecastSnapshots
         }
 
         $data = $this->insights->replayData($start, $now);
+        $policy = ForecastSetting::policy();
         $seen = $rows = [];
         $index = 0;
         for ($day = $start; $day->toDateString() <= $through; $day = $day->addDay()) {
@@ -57,13 +59,13 @@ class ForecastSnapshots
                     $training[$date] = array_replace($sample, ['net_sales' => round($seen[$date]['net'], 2)]);
                 }
             }
-            $forecast = $this->insights->replayForecast($day->setTime(10, 0), $training);
+            $forecast = $this->insights->replayForecast($day->setTime(10, 0), $training, $policy);
             foreach ($this->snapshotRows($forecast, $asOf, $now, 'replay') as $row) {
                 $target = $row['service_date'];
                 if ($target < $now->toDateString()) {
                     $actual = ($data['sales'][$target]['receipts'] ?? 0) > 0 ? $data['sales'][$target]['net'] : null;
                     $observed = $data['training'][$target] ?? [];
-                    $row += $this->score($actual, $row['estimated_net_sales'], $row['weekday_baseline'], self::TOLERANCE, $now) + [
+                    $row += $this->score($actual, $row['estimated_net_sales'], $row['weekday_baseline'], $row['tolerance_pct'], $now) + [
                         'observed_rain_mm' => $observed['rain_mm'] ?? null,
                         'observed_condition' => $observed['condition'] ?? null,
                         'sold_out' => $actual === null ? null : (bool) ($observed['sold_out'] ?? false),
@@ -128,11 +130,13 @@ class ForecastSnapshots
             'rain_chance' => $day['rain_chance'],
             'forecast_rainy_hours' => $day['forecast_rainy_hours'] ?? null,
             'rain_factor' => $day['rain_factor'] ?? null,
+            'raw_rain_factor' => $day['raw_rain_factor'] ?? null,
+            'calibration_pct' => $day['calibration_pct'] ?? 0,
             'learned_factor' => $day['learned_factor'] ?? null,
             'learned_from' => empty($day['learned_from']) ? null : substr(implode(',', $day['learned_from']), 0, 120),
             'learner_setup' => $setup,
             'learner_accuracy' => $accuracy,
-            'tolerance_pct' => self::TOLERANCE,
+            'tolerance_pct' => $day['tolerance_pct'] ?? self::TOLERANCE,
         ], $forecast['month']);
     }
 
@@ -208,6 +212,8 @@ class ForecastSnapshots
             SUM(CASE WHEN result = 'no_estimate' THEN 1 ELSE 0 END) as no_estimate,
             SUM(CASE WHEN result IN ('hit', 'miss') AND range_low IS NOT NULL THEN 1 ELSE 0 END) as ranged,
             SUM(CASE WHEN result IN ('hit', 'miss') AND actual_net_sales BETWEEN range_low AND range_high THEN 1 ELSE 0 END) as in_range,
+            MIN(CASE WHEN result IN ('hit', 'miss') THEN tolerance_pct END) as min_tolerance,
+            MAX(CASE WHEN result IN ('hit', 'miss') THEN tolerance_pct END) as max_tolerance,
             AVG(ABS(sales_error)) as mean_error,
             AVG(sales_error) as mean_bias,
             AVG(CASE WHEN sales_error IS NOT NULL THEN ABS(baseline_error) END) as baseline_mean_error,
@@ -238,7 +244,9 @@ class ForecastSnapshots
             'first_run' => (clone $runs)->min('forecast_as_of'),
             'last_run' => (clone $runs)->max('forecast_as_of'),
             'run_days' => (clone $runs)->distinct()->count('forecast_as_of'),
-            'tolerance_pct' => self::TOLERANCE,
+            'tolerance_pct' => ForecastSetting::policy()['tolerance_pct'],
+            'scored_tolerance_min' => $stats->min_tolerance,
+            'scored_tolerance_max' => $stats->max_tolerance,
             'note_options' => ServiceDayNotes::options(),
             'predictions' => $results,
         ];
@@ -289,7 +297,9 @@ class ForecastSnapshots
 
         return [
             'last_captured_at' => DB::table('production_forecast_snapshots')->where('run_type', 'live')->max('captured_at'),
-            'tolerance_pct' => self::TOLERANCE,
+            'tolerance_pct' => ForecastSetting::policy()['tolerance_pct'],
+            'scored_tolerance_min' => $scored->min('tolerance_pct'),
+            'scored_tolerance_max' => $scored->max('tolerance_pct'),
             'hits' => $scored->where('result', 'hit')->count(),
             'scored' => $scored->count(),
             'days' => $series->take(10)->map(fn ($row) => $this->formatPrediction($row))->values()->all(),

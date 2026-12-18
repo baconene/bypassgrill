@@ -99,6 +99,12 @@ const groups = [
                 icon: Calculator,
             },
             {
+                title: 'Predictions',
+                href: '/settings/predictions',
+                icon: CalendarDays,
+                keywords: 'sales forecast rain thresholds replay accuracy tuning',
+            },
+            {
                 title: 'Holidays',
                 href: '/settings/holidays',
                 icon: CalendarDays,

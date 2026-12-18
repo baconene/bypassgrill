@@ -2,6 +2,8 @@
 type Accuracy = {
     last_captured_at: string | null;
     tolerance_pct: number;
+    scored_tolerance_min?: number | null;
+    scored_tolerance_max?: number | null;
     hits: number;
     scored: number;
     days: {
@@ -33,7 +35,7 @@ const sources = { forecast: 'Live peak rain chance', history: 'Historical rain f
             <h2 id="forecast-accuracy-heading" class="text-lg font-bold">Saved forecast accuracy</h2>
             <strong v-if="accuracy.scored" class="rounded bg-[#f0e9dc] px-2 py-1 text-sm">{{ accuracy.hits }} hits / {{ accuracy.scored }} scored</strong>
         </div>
-        <p class="mt-1 text-sm text-[#68665f]">A hit means actual net sales were within {{ accuracy.tolerance_pct }}% of the forecast. The score uses the last forecast saved before each shift across the latest 30 service dates.</p>
+        <p class="mt-1 text-sm text-[#68665f]">A hit means actual net sales were within {{ accuracy.scored_tolerance_min ?? accuracy.tolerance_pct }}<template v-if="accuracy.scored_tolerance_max != null && accuracy.scored_tolerance_max !== accuracy.scored_tolerance_min">–{{ accuracy.scored_tolerance_max }}</template>% of the forecast, using each forecast’s saved threshold. The score uses the last forecast saved before each shift across the latest 30 service dates.</p>
         <p class="mt-1 text-xs text-[#68665f]">{{ accuracy.last_captured_at ? 'Last capture: ' + accuracy.last_captured_at.slice(0,16) + ' Manila time' : 'Waiting for the first daily capture.' }}</p>
         <div v-if="accuracy.days.length" class="mt-3 grid min-w-0 gap-2 sm:grid-cols-2">
             <article v-for="day in accuracy.days" :key="day.date" class="rounded border border-[#ded7cb] p-3 text-sm">

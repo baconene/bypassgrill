@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ForecastSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -22,6 +23,7 @@ class OperatingInsights
 
     public function forecast(CarbonImmutable $now): array
     {
+        $policy = ForecastSetting::policy();
         $today = $now->startOfDay();
         $serviceDates = $this->forecastDates($now);
         $sales = $this->sales($today);
@@ -41,7 +43,7 @@ class OperatingInsights
         $weatherHistory = $this->weather->trainingWeather(array_reverse(array_keys($salesHistory)), $now);
         $soldOut = $salesHistory === [] ? [] : $this->stock->soldOutDays($this->date(array_key_first($salesHistory)), $today);
         $training = $this->usual($this->training($salesHistory, $weatherHistory, $soldOut));
-        [$validation, $fit] = $this->tune($training);
+        [$validation, $fit] = $this->tune($training, $policy);
         $economics = $this->stock->economics($today);
         $unitHistory = $items->map(fn ($rows) => (int) $rows->sum('units'))->all();
 
@@ -56,7 +58,7 @@ class OperatingInsights
             $rank = WeekdaySalesRank::summarize($weekdaySales, $date);
             $weights = $this->model->weights($weekday, ['near_payday' => $nearPayday, 'rainy' => $weather['rainy']], $validation['use_context']);
             $baseline = array_fill_keys(array_keys($weekday), 1);
-            $point = $this->estimateDay($target, $weekday, $weather, $fit, $weights, $baseline, $training);
+            $point = $this->estimateDay($target, $weekday, $weather, $fit, $weights, $baseline, $training, $policy);
             $month[] = $point;
             $salesEstimate = $point['net_sales'];
 
@@ -65,7 +67,7 @@ class OperatingInsights
             }
 
             // Prep follows the sales forecast: a special-day uplift, or the recent trend against the weekday average
-            $scale = ($point['uplift'] ?? 1.0) * ($point['trend'] ?? 1.0) * ($point['rain_factor'] ?? 1.0) * ($point['learned_factor'] ?? 1.0);
+            $scale = ($point['uplift'] ?? 1.0) * ($point['trend'] ?? 1.0) * ($point['rain_factor'] ?? 1.0) * ($point['learned_factor'] ?? 1.0) * (1 + $policy['calibration_pct'] / 100);
             // A sold-out day recorded what stock allowed, so read it as at least a busy day for that product
             $soldOutUnits = fn (int $productId, array $daily) => $this->uncapSoldOut($productId, $daily, $soldOut);
             $stockWeights = array_intersect_key($weights, $unitHistory);
@@ -155,10 +157,11 @@ class OperatingInsights
         return ['training' => $this->training($history, $weather, $soldOut), 'sales' => $sales, 'ledger' => $ledger];
     }
 
-    public function replayForecast(CarbonImmutable $asOf, array $history): array
+    public function replayForecast(CarbonImmutable $asOf, array $history, ?array $policy = null): array
     {
+        $policy ??= ForecastSetting::policy();
         $training = $this->usual(array_filter($history, fn ($row) => $row['date'] < $asOf->toDateString()));
-        [$validation, $fit] = $this->tune($training);
+        [$validation, $fit] = $this->tune($training, $policy);
         $month = [];
         foreach ($this->forecastDates($asOf) as $date) {
             $target = $this->date($date);
@@ -169,16 +172,17 @@ class OperatingInsights
             $weights = $this->model->weights($weekday,
                 ['near_payday' => WeekdaySalesRank::nearPayday($target), 'rainy' => null], $validation['use_context']);
             $month[] = $this->estimateDay($target, $weekday, $weather, $fit,
-                $weights, array_fill_keys(array_keys($weekday), 1), $training);
+                $weights, array_fill_keys(array_keys($weekday), 1), $training, $policy);
         }
 
         return ['month' => $month, 'model' => $validation];
     }
 
     /** Tunes once per distinct training set: replay dates between weekends share the same sales. */
-    private function tune(array $training): array
+    private function tune(array $training, ?array $policy = null): array
     {
-        $key = md5(json_encode(array_map(fn ($day) => [$day['net_sales'], $day['rainy'], $day['rainy_hours'] ?? null, $day['special'] ?? null, $day['sold_out'] ?? false], $training)));
+        $policy ??= ForecastSetting::policy();
+        $key = $policy['wet_hours'].':'.md5(json_encode(array_map(fn ($day) => [$day['net_sales'], $day['rainy'], $day['rainy_hours'] ?? null, $day['special'] ?? null, $day['sold_out'] ?? false], $training)));
         if (!isset($this->tuned[$key])) {
             $validation = $this->model->validate($training);
             // The tuner still runs so its back-test stays visible; it is used only when enabled
@@ -207,7 +211,7 @@ class OperatingInsights
                 $validation = ['mode' => 'baseline', 'use_context' => false, 'forced_baseline' => true] + $validation;
             }
             // How rain-all-evening nights sell against the forecast; applied only with a live hourly forecast
-            $validation['rain'] = $this->model->rainFactor($training, $validation['recency']['half_life'] ?? 21);
+            $validation['rain'] = $this->model->rainFactor($training, $validation['recency']['half_life'] ?? 21, $policy['wet_hours']);
             // December 13th-month / bonus-season uplift: learned once there is history, else the admin starting value
             $season = config('services.forecast.thirteenth_month');
             $validation['season'] = (float) ($season['uplift'] ?? 1.0) > 1.0
@@ -265,7 +269,7 @@ class OperatingInsights
         return $training;
     }
 
-    private function estimateDay(CarbonImmutable $target, array $weekday, array $weather, array $fit, array $weights, array $baseline, array $training): array
+    private function estimateDay(CarbonImmutable $target, array $weekday, array $weather, array $fit, array $weights, array $baseline, array $training, array $policy): array
     {
         $useContext = $fit['mode'] === 'context';
         $weekdaySales = array_column($weekday, 'net_sales', 'date');
@@ -332,11 +336,18 @@ class OperatingInsights
             $salesEstimate = round($salesEstimate * $learnedFactor, 2);
         }
         $learnerHasRain = !empty($learner['active']) && isset($learner['weights']['rain']);
-        $rainFactor = null;
-        if ($salesEstimate !== null && !$learnerHasRain && $forecastRainyHours !== null && $forecastRainyHours >= ProductionDemandModel::WET_HOURS
-            && ($fit['rain']['days'] ?? 0) >= 3 && $fit['rain']['factor'] < 1) {
-            $rainFactor = $fit['rain']['factor'];
-            $salesEstimate = round($salesEstimate * $rainFactor, 2);
+        $rainFactor = $rawRainFactor = null;
+        if ($salesEstimate !== null && !$learnerHasRain && $forecastRainyHours !== null && $forecastRainyHours >= $policy['wet_hours']
+            && ($fit['rain']['days'] ?? 0) >= $policy['min_wet_samples'] && $fit['rain']['factor'] < 1) {
+            $rawRainFactor = (float) $fit['rain']['factor'];
+            $capped = max($rawRainFactor, 1 - $policy['rain_cap_pct'] / 100);
+            if ($capped < 1) {
+                $rainFactor = $capped;
+                $salesEstimate = round($salesEstimate * $capped, 2);
+            }
+        }
+        if ($salesEstimate !== null) {
+            $salesEstimate = round($salesEstimate * (1 + $policy['calibration_pct'] / 100), 2);
         }
         $range = $fit['ranges'][$target->dayOfWeekIso] ?? $fit['ranges']['all'] ?? null;
 
@@ -357,6 +368,9 @@ class OperatingInsights
             'uplift' => $uplift,
             'forecast_rainy_hours' => $forecastRainyHours,
             'rain_factor' => $rainFactor,
+            'raw_rain_factor' => $rawRainFactor,
+            'calibration_pct' => $policy['calibration_pct'],
+            'tolerance_pct' => $policy['tolerance_pct'],
             'learned_factor' => $learnedFactor,
             'learned_from' => $learnedFactor === null ? [] : array_values(array_filter($features, fn ($f) => isset($learner['weights'][$f]))),
             'model' => $fit['mode'],
