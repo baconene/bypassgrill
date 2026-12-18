@@ -5,6 +5,7 @@ import {
     CalendarDays,
     Check,
     ChevronDown,
+    Layers,
     Pencil,
     Plus,
     ReceiptText,
@@ -694,9 +695,15 @@ const saveBill = async () => {
 };
 
 const payBill = async (bill: Bill) => {
-    if (billPaying.value !== null || payingInstallmentId.value !== null) return;
+    if (billPaying.value !== null || payingInstallmentId.value !== null) {
+return;
+}
+
     const tenderId = await billTenderDialog.value?.choose(`${bill.name} · ${fmt(bill.amount)}`);
-    if (tenderId == null) return;
+
+    if (tenderId == null) {
+return;
+}
 
     billPaying.value = bill.id;
 
@@ -712,9 +719,15 @@ const payBill = async (bill: Bill) => {
 };
 
 const payInstallment = async (bill: Bill, inst: BillInstallment) => {
-    if (billPaying.value !== null || payingInstallmentId.value !== null) return;
+    if (billPaying.value !== null || payingInstallmentId.value !== null) {
+return;
+}
+
     const tenderId = await billTenderDialog.value?.choose(`${bill.name} · installment #${inst.installment_number} · ${fmt(inst.amount)}`);
-    if (tenderId == null) return;
+
+    if (tenderId == null) {
+return;
+}
 
     payingInstallmentId.value = inst.id;
 
@@ -831,6 +844,9 @@ onMounted(async () => {
                 >
                     <Plus :size="17" aria-hidden="true" />Add bill
                 </button>
+                <Link href="/bills/pay-bulk" class="primary-action bulk-action">
+                    <Layers :size="17" aria-hidden="true" />Pay in bulk
+                </Link>
                 <Link href="/financial" class="secondary-action">
                     <Wallet
                         :size="17"
@@ -1894,6 +1910,16 @@ button:disabled {
 }
 .primary-action:hover {
     background: #a73513;
+}
+.bulk-action {
+    background: #f2c230;
+    color: #24231e;
+    text-decoration: none;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+}
+.bulk-action:hover {
+    background: #e0b11f;
 }
 .secondary-action {
     border: 1px solid #ffffff40;

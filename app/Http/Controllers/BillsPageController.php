@@ -14,4 +14,12 @@ class BillsPageController extends Controller
             'accountingStartDay' => AccountingSetting::startDay(),
         ]);
     }
+
+    /** Step-by-step flow for paying several bills at once: pick the bills, confirm, choose the tender. */
+    public function bulk(): Response
+    {
+        return Inertia::render('BillsBulkPay', [
+            'accountingStartDay' => AccountingSetting::startDay(),
+        ]);
+    }
 }

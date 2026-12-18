@@ -18,6 +18,10 @@ use Illuminate\Validation\ValidationException;
 
 class BillController extends Controller
 {
+    private const MAX_OCCURRENCES = 62;
+
+    private const MAX_BULK_ITEMS = 300;
+
     public function index(): JsonResponse
     {
         $this->checkAuth();
@@ -120,39 +124,9 @@ class BillController extends Controller
 
         $paidAmount = isset($data['amount']) ? (float) $data['amount'] : (float) $bill->amount;
 
-        DB::transaction(function () use ($bill, $paidAmount, $data) {
-            $expectedDue = $bill->due_date->toDateString();
-            $bill = Bill::whereKey($bill->id)->lockForUpdate()->firstOrFail();
-            abort_if(! $bill->is_active || $bill->due_date->toDateString() !== $expectedDue, 409, 'This payment has changed. Refresh and try again.');
-            $ft = FinancialTransaction::create([
-                'type' => 'expense',
-                'payment_tender_id' => $data['payment_tender_id'],
-                'amount' => $paidAmount,
-                'description' => 'Bill: '.$bill->name,
-                'notes' => $data['notes'] ?? sprintf(
-                    '%s · Due %s · %s',
-                    ucfirst(str_replace('_', '-', $bill->frequency)),
-                    $bill->due_date->format('M d, Y'),
-                    $bill->category ?? ''
-                ),
-                'user_id' => auth()->id(),
-                'transacted_at' => now(),
-            ]);
-
-            DB::table('bill_payments')->insert([
-                'bill_id' => $bill->id, 'due_date' => $bill->due_date->toDateString(),
-                'amount' => $paidAmount, 'paid_at' => now(), 'financial_transaction_id' => $ft->id,
-            ]);
-            if (! $bill->recurrence_anchor) {
-                $bill->update(['recurrence_anchor' => $bill->due_date]);
-            }
-            $next = $bill->nextDueDate();
-            if ($next === null) {
-                $bill->update(['is_active' => false, 'last_paid_at' => now()]);
-            } else {
-                $bill->update(['due_date' => $next->toDateString(), 'last_paid_at' => now()]);
-            }
-        });
+        DB::transaction(fn () => $this->recordBillPayment(
+            $bill->id, $bill->due_date->toDateString(), $paidAmount, (int) $data['payment_tender_id'], $data['notes'] ?? null,
+        ));
 
         return response()->json(['data' => $this->format($bill->fresh()->load('installments'))]);
     }
@@ -174,37 +148,208 @@ class BillController extends Controller
             'payment_tender_id' => $this->paymentTenderRules(),
         ]);
 
-        DB::transaction(function () use ($bill, $installment, $data) {
-            $bill = Bill::whereKey($bill->id)->lockForUpdate()->firstOrFail();
-            $installment = BillInstallment::whereKey($installment->id)->lockForUpdate()->firstOrFail();
-            abort_if($installment->paid_at !== null, 409, 'This installment is already paid.');
-            $ft = FinancialTransaction::create([
-                'type' => 'expense',
-                'payment_tender_id' => $data['payment_tender_id'],
-                'amount' => (float) $installment->amount,
-                'description' => "Bill: {$bill->name} — Installment {$installment->installment_number}/{$bill->installment_count}",
-                'notes' => $data['notes'] ?? sprintf(
-                    'Due %s · %s',
-                    $installment->due_date->format('M d, Y'),
-                    $bill->category ?? ''
-                ),
-                'user_id' => auth()->id(),
-                'transacted_at' => now(),
-            ]);
-
-            $installment->update([
-                'paid_at' => now(),
-                'financial_transaction_id' => $ft->id,
-            ]);
-
-            $allPaid = $bill->installments()->whereNull('paid_at')->doesntExist();
-            $bill->update([
-                'last_paid_at' => now(),
-                'is_active' => ! $allPaid,
-            ]);
-        });
+        DB::transaction(fn () => $this->recordInstallmentPayment(
+            $bill->id, $installment->id, (int) $data['payment_tender_id'], $data['notes'] ?? null,
+        ));
 
         return response()->json(['data' => $this->format($bill->fresh()->load('installments'))]);
+    }
+
+    /**
+     * Everything still owed up to the end of an accounting period (the current one by default): each unpaid
+     * occurrence of a recurring bill, including ones already overdue, and each unpaid payment-plan installment.
+     */
+    public function payable(Request $request): JsonResponse
+    {
+        $this->checkAuth();
+        $data = $request->validate([
+            'start_date' => 'nullable|date|required_with:end_date',
+            'end_date' => 'nullable|date|after_or_equal:start_date',
+        ]);
+        [$start, $end] = isset($data['start_date'])
+            ? [Carbon::parse($data['start_date'])->startOfDay(), Carbon::parse($data['end_date'])->startOfDay()]
+            : AccountingSetting::periodContaining(Carbon::today());
+        $startYmd = $start->toDateString();
+        $endYmd = $end->toDateString();
+        $today = Carbon::today()->toDateString();
+        $items = [];
+
+        foreach (Bill::with('installments')->where('is_active', true)->get() as $bill) {
+            $base = ['bill_id' => $bill->id, 'name' => $bill->name, 'category' => $bill->category, 'frequency' => $bill->frequency];
+
+            if ($bill->is_installment) {
+                foreach ($bill->installments as $inst) {
+                    $due = $inst->due_date->toDateString();
+                    if ($inst->paid_at === null && $due <= $endYmd) {
+                        $items[] = $base + [
+                            'key' => "installment:{$inst->id}", 'installment_id' => $inst->id, 'due_date' => $due,
+                            'label' => "Installment {$inst->installment_number}/{$bill->installment_count}",
+                            'amount' => (float) $inst->amount, 'is_installment' => true, 'sequence' => 0,
+                        ];
+                    }
+                }
+
+                continue;
+            }
+
+            // Recurring bills are paid one occurrence at a time, oldest first
+            $anchor = CarbonImmutable::parse($bill->recurrence_anchor ?? $bill->due_date);
+            $due = CarbonImmutable::parse($bill->due_date);
+            for ($n = 0; $due !== null && $due->toDateString() <= $endYmd && $n < self::MAX_OCCURRENCES; $n++) {
+                $items[] = $base + [
+                    'key' => "bill:{$bill->id}:{$due->toDateString()}", 'installment_id' => null, 'due_date' => $due->toDateString(),
+                    'label' => null, 'amount' => (float) $bill->amount, 'is_installment' => false, 'sequence' => $n,
+                ];
+                $due = $this->occurrenceAfter($anchor, $bill->frequency, $due);
+            }
+        }
+
+        $items = collect($items)
+            ->map(fn ($i) => $i + ['overdue' => $i['due_date'] < $today, 'before_period' => $i['due_date'] < $startYmd])
+            ->sortBy([['due_date', 'asc'], ['name', 'asc']])->values();
+
+        return response()->json([
+            'period' => ['start' => $startYmd, 'end' => $endYmd],
+            'items' => $items,
+            'total' => round($items->sum('amount'), 2),
+        ]);
+    }
+
+    /**
+     * Pay several bills at once with one payment method. All or nothing: if any item has changed since the list
+     * was loaded, nothing is recorded. Each bill still gets its own expense entry in the ledger.
+     */
+    public function payBulk(Request $request): JsonResponse
+    {
+        $this->checkAuth();
+        $data = $request->validate([
+            'payment_tender_id' => $this->paymentTenderRules(),
+            'notes' => 'nullable|string|max:500',
+            'items' => 'required|array|min:1|max:'.self::MAX_BULK_ITEMS,
+            'items.*.bill_id' => 'required|integer',
+            'items.*.installment_id' => 'nullable|integer',
+            'items.*.due_date' => 'nullable|date_format:Y-m-d|required_without:items.*.installment_id',
+        ]);
+        $tenderId = (int) $data['payment_tender_id'];
+        $notes = $data['notes'] ?? null;
+
+        $installments = collect($data['items'])->whereNotNull('installment_id');
+        $occurrences = collect($data['items'])->whereNull('installment_id');
+        if ($installments->pluck('installment_id')->duplicates()->isNotEmpty()
+            || $occurrences->map(fn ($i) => $i['bill_id'].'|'.$i['due_date'])->duplicates()->isNotEmpty()) {
+            throw ValidationException::withMessages(['items' => 'The same bill was selected twice.']);
+        }
+
+        $result = DB::transaction(function () use ($installments, $occurrences, $tenderId, $notes) {
+            $paid = 0;
+            $total = 0.0;
+
+            foreach ($installments as $item) {
+                $total += $this->recordInstallmentPayment((int) $item['bill_id'], (int) $item['installment_id'], $tenderId, $notes);
+                $paid++;
+            }
+
+            // Oldest occurrence first, so each payment moves the bill on to the next one
+            foreach ($occurrences->groupBy('bill_id') as $billId => $rows) {
+                foreach ($rows->sortBy('due_date') as $item) {
+                    $bill = Bill::find($billId);
+                    abort_if(! $bill || $bill->is_installment, 422, 'One of the selected bills no longer exists. Refresh and try again.');
+                    $total += $this->recordBillPayment((int) $billId, $item['due_date'], (float) $bill->amount, $tenderId, $notes);
+                    $paid++;
+                }
+            }
+
+            return ['paid' => $paid, 'total' => round($total, 2)];
+        });
+
+        return response()->json($result);
+    }
+
+    /** Records one occurrence of a recurring bill as paid and moves its due date on. Returns the amount paid. */
+    private function recordBillPayment(int $billId, string $expectedDue, float $amount, int $tenderId, ?string $notes): float
+    {
+        $bill = Bill::whereKey($billId)->lockForUpdate()->firstOrFail();
+        abort_if(
+            ! $bill->is_active || $bill->due_date->toDateString() !== $expectedDue,
+            409,
+            "{$bill->name} has changed (it may already be paid for ".Carbon::parse($expectedDue)->format('M d').'). Refresh and try again.',
+        );
+        $ft = FinancialTransaction::create([
+            'type' => 'expense',
+            'payment_tender_id' => $tenderId,
+            'amount' => $amount,
+            'description' => 'Bill: '.$bill->name,
+            'notes' => $notes ?? sprintf(
+                '%s · Due %s · %s',
+                ucfirst(str_replace('_', '-', $bill->frequency)),
+                $bill->due_date->format('M d, Y'),
+                $bill->category ?? ''
+            ),
+            'user_id' => auth()->id(),
+            'transacted_at' => now(),
+        ]);
+
+        DB::table('bill_payments')->insert([
+            'bill_id' => $bill->id, 'due_date' => $bill->due_date->toDateString(),
+            'amount' => $amount, 'paid_at' => now(), 'financial_transaction_id' => $ft->id,
+        ]);
+        if (! $bill->recurrence_anchor) {
+            $bill->update(['recurrence_anchor' => $bill->due_date]);
+        }
+        $next = $bill->nextDueDate();
+        if ($next === null) {
+            $bill->update(['is_active' => false, 'last_paid_at' => now()]);
+        } else {
+            $bill->update(['due_date' => $next->toDateString(), 'last_paid_at' => now()]);
+        }
+
+        return $amount;
+    }
+
+    /** Records one payment-plan installment as paid. Returns the amount paid. */
+    private function recordInstallmentPayment(int $billId, int $installmentId, int $tenderId, ?string $notes): float
+    {
+        $bill = Bill::whereKey($billId)->lockForUpdate()->firstOrFail();
+        $installment = BillInstallment::whereKey($installmentId)->where('bill_id', $bill->id)->lockForUpdate()->firstOrFail();
+        abort_if($installment->paid_at !== null, 409, "{$bill->name} installment {$installment->installment_number} is already paid. Refresh and try again.");
+        $ft = FinancialTransaction::create([
+            'type' => 'expense',
+            'payment_tender_id' => $tenderId,
+            'amount' => (float) $installment->amount,
+            'description' => "Bill: {$bill->name} — Installment {$installment->installment_number}/{$bill->installment_count}",
+            'notes' => $notes ?? sprintf(
+                'Due %s · %s',
+                $installment->due_date->format('M d, Y'),
+                $bill->category ?? ''
+            ),
+            'user_id' => auth()->id(),
+            'transacted_at' => now(),
+        ]);
+
+        $installment->update([
+            'paid_at' => now(),
+            'financial_transaction_id' => $ft->id,
+        ]);
+
+        $allPaid = $bill->installments()->whereNull('paid_at')->doesntExist();
+        $bill->update([
+            'last_paid_at' => now(),
+            'is_active' => ! $allPaid,
+        ]);
+
+        return (float) $installment->amount;
+    }
+
+    /** The scheduled occurrence that follows $after, or null when a one-time bill has none. */
+    private function occurrenceAfter(CarbonImmutable $anchor, string $frequency, CarbonImmutable $after): ?CarbonImmutable
+    {
+        for ($index = 1; $next = BillSchedule::occurrence($anchor, $frequency, $index); $index++) {
+            if ($next->toDateString() > $after->toDateString()) {
+                return $next;
+            }
+        }
+
+        return null;
     }
 
     public function summary(Request $request): JsonResponse
