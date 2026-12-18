@@ -1,24 +1,19 @@
 <?php
 
-use App\Http\Controllers\Api\V1\BakesDailySalesController;
-use App\Http\Controllers\BillsPageController;
-use App\Http\Controllers\DashboardController;
-use App\Http\Controllers\DistributionPageController;
-use App\Http\Controllers\FinancialPageController;
-use App\Http\Controllers\HrisPageController;
-use App\Http\Controllers\InventoryPageController;
-use App\Http\Controllers\MenuController;
-use App\Http\Controllers\OrderDetailPageController;
-use App\Http\Controllers\ParcelPageController;
-use App\Http\Controllers\PosController;
-use App\Http\Controllers\ProductPageController;
-use App\Http\Controllers\PublicOrderController;
-use App\Http\Controllers\QueueMonitorController;
-use App\Http\Controllers\ReportPageController;
-use App\Http\Controllers\ToolsPageController;
-use App\Http\Controllers\WelcomeController;
 use Illuminate\Support\Facades\Route;
-use Inertia\Inertia;
+use App\Http\Controllers\MenuController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\PosController;
+use App\Http\Controllers\QueueMonitorController;
+use App\Http\Controllers\InventoryPageController;
+use App\Http\Controllers\ProductPageController;
+use App\Http\Controllers\ReportPageController;
+use App\Http\Controllers\FinancialPageController;
+use App\Http\Controllers\BillsPageController;
+use App\Http\Controllers\OrderDetailPageController;
+use App\Http\Controllers\HrisPageController;
+use App\Http\Controllers\ParcelPageController;
+use App\Http\Controllers\WelcomeController;
 
 Route::get('/', [WelcomeController::class, 'index'])->name('home');
 // The previous homepage, set aside when the new one launched
@@ -37,16 +32,16 @@ Route::get('/demo/functionality/reports/{report}', function (string $report) {
         'financial', 'bills', 'inventory', 'heatmap', 'serving',
     ], true), 404);
 
-    return Inertia::render('DemoFunctionality', ['guide' => 'reports-'.$report]);
+    return \Inertia\Inertia::render('DemoFunctionality', ['guide' => 'reports-'.$report]);
 })->name('demo.reports.guide');
 Route::inertia('/demo/functionality/POS', 'DemoFunctionality', ['guide' => 'POS'])->name('demo.pos');
 Route::get('/demo/functionality/POS/{guide}', function (string $guide) {
     abort_unless(in_array($guide, ['cancelOrder', 'pendingPayment', 'modifyOrder', 'gcash', 'receipt'], true), 404);
 
-    return Inertia::render('DemoFunctionality', ['guide' => $guide]);
+    return \Inertia\Inertia::render('DemoFunctionality', ['guide' => $guide]);
 })->name('demo.pos.guide');
 
-Route::get('/public/orders/{token}', [PublicOrderController::class, 'show'])
+Route::get('/public/orders/{token}', [\App\Http\Controllers\PublicOrderController::class, 'show'])
     ->where('token', '[0-9a-f]{32}')
     ->name('public.orders.show');
 
@@ -64,7 +59,7 @@ Route::get('menu/{id}', [MenuController::class, 'show'])
     ->name('menu.show');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::post('/reports/daily-sales/share', [BakesDailySalesController::class, 'createShare'])
+    Route::post('/reports/daily-sales/share', [\App\Http\Controllers\Api\V1\BakesDailySalesController::class, 'createShare'])
         ->middleware(['role:admin', 'throttle:10,1'])
         ->name('reports.daily-sales.share');
 
@@ -75,10 +70,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
     Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::inertia('reservations', 'Reservations')->name('reservations.index')->middleware('role:admin');
     Route::middleware('role:admin')->group(function () {
-        Route::get('reservations/new', fn () => Inertia::render('reservations/ReservationForm', ['id' => null]))->name('reservations.create');
-        Route::get('reservations/{reservation}', fn (int $reservation) => Inertia::render('reservations/ReservationDetail', ['id' => $reservation]))
+        Route::get('reservations/new', fn () => \Inertia\Inertia::render('reservations/ReservationForm', ['id' => null]))->name('reservations.create');
+        Route::get('reservations/{reservation}', fn (int $reservation) => \Inertia\Inertia::render('reservations/ReservationDetail', ['id' => $reservation]))
             ->whereNumber('reservation')->name('reservations.show');
-        Route::get('reservations/{reservation}/edit', fn (int $reservation) => Inertia::render('reservations/ReservationForm', ['id' => $reservation]))
+        Route::get('reservations/{reservation}/edit', fn (int $reservation) => \Inertia\Inertia::render('reservations/ReservationForm', ['id' => $reservation]))
             ->whereNumber('reservation')->name('reservations.edit');
     });
 
@@ -125,22 +120,22 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('hris.index')
         ->middleware('role:admin');
 
-    Route::get('distribution', [DistributionPageController::class, 'index'])
+    Route::get('distribution', [\App\Http\Controllers\DistributionPageController::class, 'index'])
         ->name('distribution.index')
         ->middleware('role:admin');
 
     // Tools — read-only SQL console (admin only)
-    Route::get('tools/api', fn () => Inertia::render('Tools/ApiTester'))->name('tools.api')->middleware('role:admin');
+    Route::get('tools/api', fn () => \Inertia\Inertia::render('Tools/ApiTester'))->name('tools.api')->middleware('role:admin');
 
-    Route::get('tools', [ToolsPageController::class, 'index'])
+    Route::get('tools', [\App\Http\Controllers\ToolsPageController::class, 'index'])
         ->name('tools.index')
         ->middleware('role:admin');
 
     // System documentation
-    Route::get('documentation', fn () => Inertia::render('Documentation'))
+    Route::get('documentation', fn () => \Inertia\Inertia::render('Documentation'))
         ->name('documentation.index')
         ->middleware('role:admin');
-    Route::get('documentation/{module}', fn (string $module) => Inertia::render('Documentation/Detail', ['module' => $module]))
+    Route::get('documentation/{module}', fn (string $module) => \Inertia\Inertia::render('Documentation/Detail', ['module' => $module]))
         ->name('documentation.detail')
         ->middleware('role:admin')
         ->where('module', '[a-z-]+');
@@ -152,7 +147,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->name('parcels.show');
 
     // Stall Mapping
-    Route::get('mapping', fn () => Inertia::render('Mapping'))
+    Route::get('mapping', fn () => \Inertia\Inertia::render('Mapping'))
         ->name('mapping')
         ->middleware('role:admin');
 });

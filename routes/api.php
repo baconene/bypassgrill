@@ -1,40 +1,17 @@
 <?php
 
 use App\Http\Controllers\Api\V1\BakesDailySalesController;
-use App\Http\Controllers\Api\V1\BillController;
-use App\Http\Controllers\Api\V1\CategoryController;
-use App\Http\Controllers\Api\V1\DepositAdjustmentController;
-use App\Http\Controllers\Api\V1\DepositControlController;
-use App\Http\Controllers\Api\V1\DistributionController;
-use App\Http\Controllers\Api\V1\FinancialTransactionController;
-use App\Http\Controllers\Api\V1\HrisController;
-use App\Http\Controllers\Api\V1\IncentiveRuleController;
-use App\Http\Controllers\Api\V1\InventoryController;
-use App\Http\Controllers\Api\V1\InventoryReportController;
-use App\Http\Controllers\Api\V1\MobilePosController;
-use App\Http\Controllers\Api\V1\OpenApiController;
-use App\Http\Controllers\Api\V1\OrderController;
-use App\Http\Controllers\Api\V1\ParcelController;
-use App\Http\Controllers\Api\V1\PaymentController;
-use App\Http\Controllers\Api\V1\PaymentTenderController;
-use App\Http\Controllers\Api\V1\PrintJobController;
-use App\Http\Controllers\Api\V1\PrintServiceController;
-use App\Http\Controllers\Api\V1\ProductController;
-use App\Http\Controllers\Api\V1\ProductOwnershipController;
-use App\Http\Controllers\Api\V1\PublicReservationController;
-use App\Http\Controllers\Api\V1\RentalController;
-use App\Http\Controllers\Api\V1\ReportController;
-use App\Http\Controllers\Api\V1\ReservationController;
-use App\Http\Controllers\Api\V1\RoyaltyRuleController;
-use App\Http\Controllers\Api\V1\ServiceDayNoteController;
-use App\Http\Controllers\Api\V1\ShareholderController;
-use App\Http\Controllers\Api\V1\ShiftChecklistController;
-use App\Http\Controllers\Api\V1\ToolsController;
 use App\Services\StoreWeather;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Route;
+use App\Http\Controllers\Api\V1\OrderController;
+use App\Http\Controllers\Api\V1\ProductController;
+use App\Http\Controllers\Api\V1\CategoryController;
+use App\Http\Controllers\Api\V1\PaymentController;
+use App\Http\Controllers\Api\V1\InventoryController;
+use App\Http\Controllers\Api\V1\ReportController;
+use App\Http\Controllers\Api\V1\HrisController;
 
 Route::middleware('auth')->get('/user', function (Request $request) {
     return $request->user();
@@ -49,52 +26,52 @@ Route::get('/v1/bakes/shared-daily-sales', [BakesDailySalesController::class, 's
     ->name('api.bakes.shared-daily-sales');
 
 Route::prefix('v1/mobile-pos')->group(function () {
-    Route::post('/login', [MobilePosController::class, 'login']);
-    Route::get('/bootstrap', [MobilePosController::class, 'bootstrap']);
-    Route::post('/sync', [MobilePosController::class, 'sync']);
-    Route::post('/payments', [MobilePosController::class, 'paymentStore']);
-    Route::get('/orders', [MobilePosController::class, 'orderIndex']);
-    Route::post('/orders/reconcile', [MobilePosController::class, 'orderReconcile']);
-    Route::put('/orders/{id}', [MobilePosController::class, 'orderUpdate']);
-    Route::post('/orders/{id}/cancel', [MobilePosController::class, 'orderCancel']);
-    Route::post('/orders/{id}/print', [MobilePosController::class, 'orderPrint']);
-    Route::get('/print-jobs/pending', [MobilePosController::class, 'printJobsPending']);
-    Route::post('/print-jobs/{id}/claim', [MobilePosController::class, 'printJobClaim'])->whereNumber('id');
-    Route::post('/print-jobs/{id}/failed', [MobilePosController::class, 'printJobFailed'])->whereNumber('id');
-    Route::post('/number-pool', [MobilePosController::class, 'numberPool']);
-    Route::get('/user', [MobilePosController::class, 'userInfo']);
-    Route::get('/reservations', [MobilePosController::class, 'reservationIndex']);
-    Route::post('/reservations', [MobilePosController::class, 'reservationStore']);
-    Route::get('/deposit-controls', [MobilePosController::class, 'depositIndex']);
-    Route::post('/deposit-controls', [MobilePosController::class, 'depositStore']);
-    Route::post('/deposit-controls/{id}/close', [MobilePosController::class, 'depositClose']);
-    Route::post('/deposit-controls/{id}/reconcile', [MobilePosController::class, 'depositReconcile']);
-    Route::get('/inventory', [MobilePosController::class, 'inventoryIndex']);
-    Route::post('/inventory/adjust', [MobilePosController::class, 'inventoryAdjust']);
-    Route::get('/financial-transactions', [MobilePosController::class, 'financialIndex']);
-    Route::get('/financial-summary', [MobilePosController::class, 'financialSummary']);
-    Route::get('/financial-daily', [MobilePosController::class, 'financialDaily']);
-    Route::get('/financial-periods', [MobilePosController::class, 'financialPeriods']);
-    Route::get('/payment-tenders', [MobilePosController::class, 'paymentTenders']);
-    Route::post('/financial-transactions', [MobilePosController::class, 'financialStore']);
-    Route::get('/weather', [MobilePosController::class, 'weather']);
-    Route::get('/reports/{type}', [MobilePosController::class, 'report']);
+    Route::post('/login', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'login']);
+    Route::get('/bootstrap', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'bootstrap']);
+    Route::post('/sync', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'sync']);
+    Route::post('/payments', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'paymentStore']);
+    Route::get('/orders', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderIndex']);
+    Route::post('/orders/reconcile', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderReconcile']);
+    Route::put('/orders/{id}', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderUpdate']);
+    Route::post('/orders/{id}/cancel', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderCancel']);
+    Route::post('/orders/{id}/print', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'orderPrint']);
+    Route::get('/print-jobs/pending', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'printJobsPending']);
+    Route::post('/print-jobs/{id}/claim', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'printJobClaim'])->whereNumber('id');
+    Route::post('/print-jobs/{id}/failed', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'printJobFailed'])->whereNumber('id');
+    Route::post('/number-pool', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'numberPool']);
+    Route::get('/user', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'userInfo']);
+    Route::get('/reservations', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'reservationIndex']);
+    Route::post('/reservations', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'reservationStore']);
+    Route::get('/deposit-controls', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'depositIndex']);
+    Route::post('/deposit-controls', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'depositStore']);
+    Route::post('/deposit-controls/{id}/close', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'depositClose']);
+    Route::post('/deposit-controls/{id}/reconcile', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'depositReconcile']);
+    Route::get('/inventory', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'inventoryIndex']);
+    Route::post('/inventory/adjust', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'inventoryAdjust']);
+    Route::get('/financial-transactions', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'financialIndex']);
+    Route::get('/financial-summary', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'financialSummary']);
+    Route::get('/financial-daily', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'financialDaily']);
+    Route::get('/financial-periods', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'financialPeriods']);
+    Route::get('/payment-tenders', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'paymentTenders']);
+    Route::post('/financial-transactions', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'financialStore']);
+    Route::get('/weather', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'weather']);
+    Route::get('/reports/{type}', [\App\Http\Controllers\Api\V1\MobilePosController::class, 'report']);
 });
 
 Route::prefix('v1')->group(function () {
-    Route::get('/tools/openapi.json', [OpenApiController::class, 'spec'])->middleware(['auth', 'role:admin']);
-    Route::get('/payment-tenders', [PaymentTenderController::class, 'index']);
-    Route::middleware(['auth', 'role:admin'])->group(function () {
-        Route::get('/reservations', [ReservationController::class, 'index']);
-        Route::get('/reservations/menu', [ReservationController::class, 'menu']);
-        Route::get('/reservations/{reservation}', [ReservationController::class, 'show'])->whereNumber('reservation');
-        Route::post('/reservations', [ReservationController::class, 'store']);
-        Route::patch('/reservations/{reservation}', [ReservationController::class, 'update']);
-        Route::delete('/reservations/{reservation}', [ReservationController::class, 'destroy']);
-        Route::post('/reservations/{reservation}/checkout', [ReservationController::class, 'checkout']);
+    Route::get('/tools/openapi.json', [\App\Http\Controllers\Api\V1\OpenApiController::class, 'spec'])->middleware(['auth','role:admin']);
+    Route::get('/payment-tenders', [\App\Http\Controllers\Api\V1\PaymentTenderController::class, 'index']);
+    Route::middleware(['auth','role:admin'])->group(function () {
+        Route::get('/reservations', [\App\Http\Controllers\Api\V1\ReservationController::class, 'index']);
+        Route::get('/reservations/menu', [\App\Http\Controllers\Api\V1\ReservationController::class, 'menu']);
+        Route::get('/reservations/{reservation}', [\App\Http\Controllers\Api\V1\ReservationController::class, 'show'])->whereNumber('reservation');
+        Route::post('/reservations', [\App\Http\Controllers\Api\V1\ReservationController::class, 'store']);
+        Route::patch('/reservations/{reservation}', [\App\Http\Controllers\Api\V1\ReservationController::class, 'update']);
+        Route::delete('/reservations/{reservation}', [\App\Http\Controllers\Api\V1\ReservationController::class, 'destroy']);
+        Route::post('/reservations/{reservation}/checkout', [\App\Http\Controllers\Api\V1\ReservationController::class, 'checkout']);
     });
     // Homepage reservation requests (no login): pending until staff confirm
-    Route::post('/reservation-requests', [PublicReservationController::class, 'store'])
+    Route::post('/reservation-requests', [\App\Http\Controllers\Api\V1\PublicReservationController::class, 'store'])
         ->middleware('throttle:5,60');
 
     Route::get('/categories', [CategoryController::class, 'index']);
@@ -104,33 +81,33 @@ Route::prefix('v1')->group(function () {
     Route::get('/products/category/{categoryId}', [ProductController::class, 'byCategory']);
     Route::get('/products/{product}', [ProductController::class, 'show']);
 
-    if (app()->environment('local')) {
-        Route::get('/reports/heatmap', [ReportController::class, 'heatmap']);
-    }
+        if (app()->environment('local')) {
+            Route::get('/reports/heatmap', [ReportController::class, 'heatmap']);
+        }
 
-    Route::middleware('auth')->group(function () {
+        Route::middleware('auth')->group(function () {
         Route::middleware('role:cashier|admin|auditor')->group(function () {
-            Route::get('/shift-checklist', [ShiftChecklistController::class, 'index']);
-            Route::post('/shift-checklist', [ShiftChecklistController::class, 'store']);
-            Route::get('/service-day-notes', [ServiceDayNoteController::class, 'show']);
-            Route::post('/service-day-notes', [ServiceDayNoteController::class, 'store']);
+            Route::get('/shift-checklist', [\App\Http\Controllers\Api\V1\ShiftChecklistController::class, 'index']);
+            Route::post('/shift-checklist', [\App\Http\Controllers\Api\V1\ShiftChecklistController::class, 'store']);
+            Route::get('/service-day-notes', [\App\Http\Controllers\Api\V1\ServiceDayNoteController::class, 'show']);
+            Route::post('/service-day-notes', [\App\Http\Controllers\Api\V1\ServiceDayNoteController::class, 'store']);
         });
 
         Route::prefix('deposit-controls')->middleware('role:cashier|admin|auditor')->group(function () {
-            Route::get('/', [DepositControlController::class, 'index']);
+            Route::get('/', [\App\Http\Controllers\Api\V1\DepositControlController::class, 'index']);
             Route::middleware('role:cashier|admin')->group(function () {
-                Route::post('/', [DepositControlController::class, 'store']);
-                Route::post('/{depositControl}/close', [DepositControlController::class, 'close']);
-                Route::post('/{depositControl}/reconcile', [DepositControlController::class, 'reconcile']);
-                Route::post('/{depositControl}/reopen', [DepositControlController::class, 'reopen']);
-                Route::post('/{depositControl}/adjustments', [DepositAdjustmentController::class, 'store']);
-                Route::post('/adjustments/{depositAdjustment}/approve', [DepositAdjustmentController::class, 'approve']);
-                Route::post('/adjustments/{depositAdjustment}/reject', [DepositAdjustmentController::class, 'reject']);
-                Route::post('/adjustments/{depositAdjustment}/cancel', [DepositAdjustmentController::class, 'cancel']);
-                Route::post('/adjustments/{depositAdjustment}/reopen', [DepositAdjustmentController::class, 'reopen']);
-                Route::post('/adjustments/{depositAdjustment}/keep', [DepositAdjustmentController::class, 'keep']);
-                Route::post('/adjustments/{depositAdjustment}/post', [DepositAdjustmentController::class, 'post']);
-                Route::delete('/{depositControl}', [DepositControlController::class, 'destroy']);
+                Route::post('/', [\App\Http\Controllers\Api\V1\DepositControlController::class, 'store']);
+                Route::post('/{depositControl}/close', [\App\Http\Controllers\Api\V1\DepositControlController::class, 'close']);
+                Route::post('/{depositControl}/reconcile', [\App\Http\Controllers\Api\V1\DepositControlController::class, 'reconcile']);
+                Route::post('/{depositControl}/reopen', [\App\Http\Controllers\Api\V1\DepositControlController::class, 'reopen']);
+                Route::post('/{depositControl}/adjustments', [\App\Http\Controllers\Api\V1\DepositAdjustmentController::class, 'store']);
+                Route::post('/adjustments/{depositAdjustment}/approve', [\App\Http\Controllers\Api\V1\DepositAdjustmentController::class, 'approve']);
+                Route::post('/adjustments/{depositAdjustment}/reject', [\App\Http\Controllers\Api\V1\DepositAdjustmentController::class, 'reject']);
+                Route::post('/adjustments/{depositAdjustment}/cancel', [\App\Http\Controllers\Api\V1\DepositAdjustmentController::class, 'cancel']);
+                Route::post('/adjustments/{depositAdjustment}/reopen', [\App\Http\Controllers\Api\V1\DepositAdjustmentController::class, 'reopen']);
+                Route::post('/adjustments/{depositAdjustment}/keep', [\App\Http\Controllers\Api\V1\DepositAdjustmentController::class, 'keep']);
+                Route::post('/adjustments/{depositAdjustment}/post', [\App\Http\Controllers\Api\V1\DepositAdjustmentController::class, 'post']);
+                Route::delete('/{depositControl}', [\App\Http\Controllers\Api\V1\DepositControlController::class, 'destroy']);
             });
         });
         Route::post('/categories', [CategoryController::class, 'store']);
@@ -164,7 +141,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/inventory/transactions/{transaction}/undo-production', [InventoryController::class, 'undoProduction']);
         Route::post('/inventory/{ingredient}/produce', [InventoryController::class, 'produce']);
         Route::get('/inventory/{ingredient}/transactions', [InventoryController::class, 'transactions'])->withTrashed();
-        Route::get('/inventory-cost-report', InventoryReportController::class)->middleware('role:admin|auditor');
+        Route::get('/inventory-cost-report', \App\Http\Controllers\Api\V1\InventoryReportController::class)->middleware('role:admin|auditor');
 
         Route::get('/weather', fn (StoreWeather $weather) => response()->json(
             $weather->forecast(CarbonImmutable::now(StoreWeather::TIMEZONE)),
@@ -192,52 +169,51 @@ Route::prefix('v1')->group(function () {
         Route::get('/reports/serving-time-orders', [ReportController::class, 'servingTimeOrders']);
         Route::patch('/reports/serving-time-orders/{order}', [ReportController::class, 'updateOrderServingTime']);
 
-        Route::get('/payment-tenders/all', [PaymentTenderController::class, 'all']);
-        Route::post('/payment-tenders', [PaymentTenderController::class, 'store']);
-        Route::put('/payment-tenders/{paymentTender}', [PaymentTenderController::class, 'update']);
-        Route::delete('/payment-tenders/{paymentTender}', [PaymentTenderController::class, 'destroy']);
+        Route::get('/payment-tenders/all', [\App\Http\Controllers\Api\V1\PaymentTenderController::class, 'all']);
+        Route::post('/payment-tenders', [\App\Http\Controllers\Api\V1\PaymentTenderController::class, 'store']);
+        Route::put('/payment-tenders/{paymentTender}', [\App\Http\Controllers\Api\V1\PaymentTenderController::class, 'update']);
+        Route::delete('/payment-tenders/{paymentTender}', [\App\Http\Controllers\Api\V1\PaymentTenderController::class, 'destroy']);
 
-        Route::get('/financial-transactions', [FinancialTransactionController::class, 'index']);
-        Route::get('/financial-transactions/summary', [FinancialTransactionController::class, 'summary']);
-        Route::get('/financial-transactions/daily', [FinancialTransactionController::class, 'daily']);
-        Route::get('/financial-transactions/weekly-cash-flow', [FinancialTransactionController::class, 'weeklyCashFlow']);
-        Route::get('/financial-transactions/periods', [FinancialTransactionController::class, 'periods']);
-        Route::post('/financial-transactions', [FinancialTransactionController::class, 'store']);
-        Route::patch('/financial-transactions/{financialTransaction}', [FinancialTransactionController::class, 'update']);
-        Route::delete('/financial-transactions/{financialTransaction}', [FinancialTransactionController::class, 'destroy']);
+        Route::get('/financial-transactions', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'index']);
+        Route::get('/financial-transactions/summary', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'summary']);
+        Route::get('/financial-transactions/daily', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'daily']);
+        Route::get('/financial-transactions/weekly-cash-flow', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'weeklyCashFlow']);
+        Route::get('/financial-transactions/periods', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'periods']);
+        Route::post('/financial-transactions', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'store']);
+        Route::patch('/financial-transactions/{financialTransaction}', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'update']);
+        Route::delete('/financial-transactions/{financialTransaction}', [\App\Http\Controllers\Api\V1\FinancialTransactionController::class, 'destroy']);
 
-        Route::get('/bills/dashboard', [BillController::class, 'dashboard']);
-        Route::post('/bills/categories', [BillController::class, 'categories']);
-        Route::get('/bills/summary', [BillController::class, 'summary']);
-        Route::get('/bills/forecast', [BillController::class, 'forecast']);
-        Route::get('/bills/payable', [BillController::class, 'payable']);
-        Route::post('/bills/pay-bulk', [BillController::class, 'payBulk']);
-        Route::get('/bills', [BillController::class, 'index']);
-        Route::post('/bills', [BillController::class, 'store']);
-        Route::put('/bills/{bill}', [BillController::class, 'update']);
-        Route::delete('/bills/{bill}', [BillController::class, 'destroy']);
-        Route::post('/bills/{bill}/pay', [BillController::class, 'pay']);
-        Route::post('/bills/{bill}/installments/{installment}/pay', [BillController::class, 'payInstallment']);
+        Route::get('/bills/dashboard', [\App\Http\Controllers\Api\V1\BillController::class, 'dashboard']);
+        Route::post('/bills/categories', [\App\Http\Controllers\Api\V1\BillController::class, 'categories']);
+        Route::get('/bills/summary', [\App\Http\Controllers\Api\V1\BillController::class, 'summary']);
+        Route::get('/bills/forecast', [\App\Http\Controllers\Api\V1\BillController::class, 'forecast']);
+        Route::get('/bills/payable', [\App\Http\Controllers\Api\V1\BillController::class, 'payable']);
+        Route::post('/bills/pay-bulk', [\App\Http\Controllers\Api\V1\BillController::class, 'payBulk']);
+        Route::get('/bills', [\App\Http\Controllers\Api\V1\BillController::class, 'index']);
+        Route::post('/bills', [\App\Http\Controllers\Api\V1\BillController::class, 'store']);
+        Route::put('/bills/{bill}', [\App\Http\Controllers\Api\V1\BillController::class, 'update']);
+        Route::delete('/bills/{bill}', [\App\Http\Controllers\Api\V1\BillController::class, 'destroy']);
+        Route::post('/bills/{bill}/pay', [\App\Http\Controllers\Api\V1\BillController::class, 'pay']);
+        Route::post('/bills/{bill}/installments/{installment}/pay', [\App\Http\Controllers\Api\V1\BillController::class, 'payInstallment']);
 
-        Route::get('/parcels', [ParcelController::class, 'index']);
-        Route::get('/parcels/{parcel}', [ParcelController::class, 'show']);
-        Route::post('/parcels', [ParcelController::class, 'store']);
-        Route::put('/parcels/{parcel}', [ParcelController::class, 'update']);
-        Route::delete('/parcels/{parcel}', [ParcelController::class, 'destroy']);
-        Route::post('/parcels/{parcel}/items', [ParcelController::class, 'storeItem']);
-        Route::put('/parcels/{parcel}/items/{item}', [ParcelController::class, 'updateItem']);
-        Route::delete('/parcels/{parcel}/items/{item}', [ParcelController::class, 'destroyItem']);
-        Route::patch('/parcels/{parcel}/items/{item}/toggle', [ParcelController::class, 'toggleItem']);
+        Route::get('/parcels', [\App\Http\Controllers\Api\V1\ParcelController::class, 'index']);
+        Route::get('/parcels/{parcel}', [\App\Http\Controllers\Api\V1\ParcelController::class, 'show']);
+        Route::post('/parcels', [\App\Http\Controllers\Api\V1\ParcelController::class, 'store']);
+        Route::put('/parcels/{parcel}', [\App\Http\Controllers\Api\V1\ParcelController::class, 'update']);
+        Route::delete('/parcels/{parcel}', [\App\Http\Controllers\Api\V1\ParcelController::class, 'destroy']);
+        Route::post('/parcels/{parcel}/items', [\App\Http\Controllers\Api\V1\ParcelController::class, 'storeItem']);
+        Route::put('/parcels/{parcel}/items/{item}', [\App\Http\Controllers\Api\V1\ParcelController::class, 'updateItem']);
+        Route::delete('/parcels/{parcel}/items/{item}', [\App\Http\Controllers\Api\V1\ParcelController::class, 'destroyItem']);
+        Route::patch('/parcels/{parcel}/items/{item}/toggle', [\App\Http\Controllers\Api\V1\ParcelController::class, 'toggleItem']);
 
-        Route::get('/print-service/settings', [PrintServiceController::class, 'getSettings']);
-        Route::post('/print-service/settings', [PrintServiceController::class, 'saveSettings']);
-        Route::post('/print-service/test', [PrintServiceController::class, 'testConnection']);
+        Route::get('/print-service/settings', [\App\Http\Controllers\Api\V1\PrintServiceController::class, 'getSettings']);
+        Route::post('/print-service/settings', [\App\Http\Controllers\Api\V1\PrintServiceController::class, 'saveSettings']);
+        Route::post('/print-service/test', [\App\Http\Controllers\Api\V1\PrintServiceController::class, 'testConnection']);
         Route::post('/print-service/clear-config-cache', function () {
             abort_unless(auth()->user()?->hasRole('admin'), 403);
-            Artisan::call('config:clear');
-            Artisan::call('cache:clear');
-
-            return response()->json(['ok' => true, 'message' => 'Config and app cache cleared. Broadcasting driver is now: '.config('broadcasting.default')]);
+            \Illuminate\Support\Facades\Artisan::call('config:clear');
+            \Illuminate\Support\Facades\Artisan::call('cache:clear');
+            return response()->json(['ok' => true, 'message' => 'Config and app cache cleared. Broadcasting driver is now: ' . config('broadcasting.default')]);
         });
 
         Route::get('/hris/employees', [HrisController::class, 'employees']);
@@ -252,59 +228,59 @@ Route::prefix('v1')->group(function () {
         Route::post('/hris/payroll/{payrollRecord}/pay', [HrisController::class, 'markPayrollPaid']);
         Route::delete('/hris/payroll/{payrollRecord}', [HrisController::class, 'destroyPayroll']);
 
-        Route::get('/print-jobs', [PrintJobController::class, 'index']);
-        Route::post('/print-jobs', [PrintJobController::class, 'store']);
-        Route::post('/print-jobs/test-channels', [PrintJobController::class, 'testChannels']);
-        Route::post('/print-jobs/test-notification', [PrintJobController::class, 'testNotification']);
-        Route::post('/print-jobs/{printJob}/ack', [PrintJobController::class, 'acknowledge']);
-        Route::post('/print-jobs/{printJob}/retry', [PrintJobController::class, 'retry']);
+        Route::get('/print-jobs', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'index']);
+        Route::post('/print-jobs', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'store']);
+        Route::post('/print-jobs/test-channels', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'testChannels']);
+        Route::post('/print-jobs/test-notification', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'testNotification']);
+        Route::post('/print-jobs/{printJob}/ack', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'acknowledge']);
+        Route::post('/print-jobs/{printJob}/retry', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'retry']);
 
-        Route::get('/shareholders', [ShareholderController::class, 'index']);
-        Route::post('/shareholders', [ShareholderController::class, 'store']);
-        Route::put('/shareholders/{shareholder}', [ShareholderController::class, 'update']);
-        Route::delete('/shareholders/{shareholder}', [ShareholderController::class, 'destroy']);
+        Route::get('/shareholders', [\App\Http\Controllers\Api\V1\ShareholderController::class, 'index']);
+        Route::post('/shareholders', [\App\Http\Controllers\Api\V1\ShareholderController::class, 'store']);
+        Route::put('/shareholders/{shareholder}', [\App\Http\Controllers\Api\V1\ShareholderController::class, 'update']);
+        Route::delete('/shareholders/{shareholder}', [\App\Http\Controllers\Api\V1\ShareholderController::class, 'destroy']);
 
-        Route::get('/royalty-rules', [RoyaltyRuleController::class, 'index']);
-        Route::post('/royalty-rules', [RoyaltyRuleController::class, 'store']);
-        Route::put('/royalty-rules/{royaltyRule}', [RoyaltyRuleController::class, 'update']);
-        Route::delete('/royalty-rules/{royaltyRule}', [RoyaltyRuleController::class, 'destroy']);
+        Route::get('/royalty-rules', [\App\Http\Controllers\Api\V1\RoyaltyRuleController::class, 'index']);
+        Route::post('/royalty-rules', [\App\Http\Controllers\Api\V1\RoyaltyRuleController::class, 'store']);
+        Route::put('/royalty-rules/{royaltyRule}', [\App\Http\Controllers\Api\V1\RoyaltyRuleController::class, 'update']);
+        Route::delete('/royalty-rules/{royaltyRule}', [\App\Http\Controllers\Api\V1\RoyaltyRuleController::class, 'destroy']);
 
-        Route::get('/product-ownerships', [ProductOwnershipController::class, 'index']);
-        Route::put('/product-ownerships/{productId}', [ProductOwnershipController::class, 'update']);
-        Route::delete('/product-ownerships/{productId}', [ProductOwnershipController::class, 'destroy']);
+        Route::get('/product-ownerships', [\App\Http\Controllers\Api\V1\ProductOwnershipController::class, 'index']);
+        Route::put('/product-ownerships/{productId}', [\App\Http\Controllers\Api\V1\ProductOwnershipController::class, 'update']);
+        Route::delete('/product-ownerships/{productId}', [\App\Http\Controllers\Api\V1\ProductOwnershipController::class, 'destroy']);
 
-        Route::get('/incentive-rules', [IncentiveRuleController::class, 'index']);
-        Route::post('/incentive-rules', [IncentiveRuleController::class, 'store']);
-        Route::put('/incentive-rules/{incentiveRule}', [IncentiveRuleController::class, 'update']);
-        Route::delete('/incentive-rules/{incentiveRule}', [IncentiveRuleController::class, 'destroy']);
+        Route::get('/incentive-rules', [\App\Http\Controllers\Api\V1\IncentiveRuleController::class, 'index']);
+        Route::post('/incentive-rules', [\App\Http\Controllers\Api\V1\IncentiveRuleController::class, 'store']);
+        Route::put('/incentive-rules/{incentiveRule}', [\App\Http\Controllers\Api\V1\IncentiveRuleController::class, 'update']);
+        Route::delete('/incentive-rules/{incentiveRule}', [\App\Http\Controllers\Api\V1\IncentiveRuleController::class, 'destroy']);
 
-        Route::get('/distribution/preview', [DistributionController::class, 'preview']);
-        Route::get('/distribution/trend', [DistributionController::class, 'trend']);
-        Route::get('/distribution/export', [DistributionController::class, 'export']);
-        Route::get('/distribution/royalty-analytics', [DistributionController::class, 'royaltyAnalytics']);
-        Route::get('/distribution/snapshots', [DistributionController::class, 'snapshots']);
-        Route::get('/distribution/snapshots/{snapshot}', [DistributionController::class, 'showSnapshot']);
-        Route::post('/distribution/snapshots', [DistributionController::class, 'storeSnapshot']);
-        Route::post('/distribution/snapshots/{snapshot}/payout', [DistributionController::class, 'recordPayout']);
+        Route::get('/distribution/preview', [\App\Http\Controllers\Api\V1\DistributionController::class, 'preview']);
+        Route::get('/distribution/trend', [\App\Http\Controllers\Api\V1\DistributionController::class, 'trend']);
+        Route::get('/distribution/export', [\App\Http\Controllers\Api\V1\DistributionController::class, 'export']);
+        Route::get('/distribution/royalty-analytics', [\App\Http\Controllers\Api\V1\DistributionController::class, 'royaltyAnalytics']);
+        Route::get('/distribution/snapshots', [\App\Http\Controllers\Api\V1\DistributionController::class, 'snapshots']);
+        Route::get('/distribution/snapshots/{snapshot}', [\App\Http\Controllers\Api\V1\DistributionController::class, 'showSnapshot']);
+        Route::post('/distribution/snapshots', [\App\Http\Controllers\Api\V1\DistributionController::class, 'storeSnapshot']);
+        Route::post('/distribution/snapshots/{snapshot}/payout', [\App\Http\Controllers\Api\V1\DistributionController::class, 'recordPayout']);
 
         // Stall Rental (isolated, no FK to POS)
-        Route::get('/rental/stalls', [RentalController::class, 'stallsIndex']);
-        Route::patch('/rental/stalls/{stall}', [RentalController::class, 'stallUpdate']);
-        Route::get('/rental/tenants', [RentalController::class, 'tenantsIndex']);
-        Route::post('/rental/tenants', [RentalController::class, 'tenantStore']);
-        Route::put('/rental/tenants/{tenant}', [RentalController::class, 'tenantUpdate']);
-        Route::delete('/rental/tenants/{tenant}', [RentalController::class, 'tenantDestroy']);
-        Route::get('/rental/schedules/day', [RentalController::class, 'schedulesDay']);
-        Route::get('/rental/schedules/calendar', [RentalController::class, 'schedulesCalendar']);
-        Route::get('/rental/schedules/timeline', [RentalController::class, 'schedulesTimeline']);
-        Route::post('/rental/schedules', [RentalController::class, 'scheduleStore']);
-        Route::put('/rental/schedules/{schedule}', [RentalController::class, 'scheduleUpdate']);
-        Route::delete('/rental/schedules/{schedule}', [RentalController::class, 'scheduleDestroy']);
-        Route::get('/rental/stats', [RentalController::class, 'stats']);
+        Route::get('/rental/stalls', [\App\Http\Controllers\Api\V1\RentalController::class, 'stallsIndex']);
+        Route::patch('/rental/stalls/{stall}', [\App\Http\Controllers\Api\V1\RentalController::class, 'stallUpdate']);
+        Route::get('/rental/tenants', [\App\Http\Controllers\Api\V1\RentalController::class, 'tenantsIndex']);
+        Route::post('/rental/tenants', [\App\Http\Controllers\Api\V1\RentalController::class, 'tenantStore']);
+        Route::put('/rental/tenants/{tenant}', [\App\Http\Controllers\Api\V1\RentalController::class, 'tenantUpdate']);
+        Route::delete('/rental/tenants/{tenant}', [\App\Http\Controllers\Api\V1\RentalController::class, 'tenantDestroy']);
+        Route::get('/rental/schedules/day', [\App\Http\Controllers\Api\V1\RentalController::class, 'schedulesDay']);
+        Route::get('/rental/schedules/calendar', [\App\Http\Controllers\Api\V1\RentalController::class, 'schedulesCalendar']);
+        Route::get('/rental/schedules/timeline', [\App\Http\Controllers\Api\V1\RentalController::class, 'schedulesTimeline']);
+        Route::post('/rental/schedules', [\App\Http\Controllers\Api\V1\RentalController::class, 'scheduleStore']);
+        Route::put('/rental/schedules/{schedule}', [\App\Http\Controllers\Api\V1\RentalController::class, 'scheduleUpdate']);
+        Route::delete('/rental/schedules/{schedule}', [\App\Http\Controllers\Api\V1\RentalController::class, 'scheduleDestroy']);
+        Route::get('/rental/stats', [\App\Http\Controllers\Api\V1\RentalController::class, 'stats']);
 
-        Route::get('/tools/tables', [ToolsController::class, 'tables']);
-        Route::get('/tools/tables/{table}/columns', [ToolsController::class, 'columns'])
+        Route::get('/tools/tables', [\App\Http\Controllers\Api\V1\ToolsController::class, 'tables']);
+        Route::get('/tools/tables/{table}/columns', [\App\Http\Controllers\Api\V1\ToolsController::class, 'columns'])
             ->where('table', '[A-Za-z0-9_]+');
-        Route::post('/tools/query', [ToolsController::class, 'query']);
+        Route::post('/tools/query', [\App\Http\Controllers\Api\V1\ToolsController::class, 'query']);
     });
 });
