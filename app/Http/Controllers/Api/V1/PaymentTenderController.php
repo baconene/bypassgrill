@@ -2,9 +2,11 @@
 namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\PaymentTender;
+use App\Models\FinancialTransaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 
 class PaymentTenderController extends Controller {
     public function index(): JsonResponse {
@@ -42,7 +44,12 @@ class PaymentTenderController extends Controller {
 
     public function destroy(PaymentTender $paymentTender): Response {
         $this->adminOnly();
-        $paymentTender->delete();
+        DB::transaction(function () use ($paymentTender) {
+            $tender = PaymentTender::whereKey($paymentTender->id)->lockForUpdate()->firstOrFail();
+            abort_if($tender->financialTransactions()->whereIn('type', FinancialTransaction::TRANSFER_TYPES)->exists(),
+                422, 'This tender has internal transfers. Deactivate it instead to preserve the ledger.');
+            $tender->delete();
+        });
         return response()->noContent();
     }
 

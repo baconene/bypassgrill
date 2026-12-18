@@ -21,7 +21,7 @@ class DepositSnapshot
         foreach ($rows as $row) {
             $type = $row->type;
             $key = $row->payment_tender_id ?? 'untagged';
-            $sign = in_array($type, ['payment', 'income_adjustment']) ? 1 : -1;
+            $sign = in_array($type, ['payment', 'income_adjustment', 'transfer_in']) ? 1 : -1;
             $cents = (int) round((float) $row->total * 100);
             $totals[$type] = ($totals[$type] ?? 0) + $cents;
             $daily[$type] = ($daily[$type] ?? 0) + (int) round((float) $row->daily * 100);
@@ -29,6 +29,9 @@ class DepositSnapshot
         }
         $net = 0;
         foreach ($daily as $type => $amount) {
+            if (in_array($type, FinancialTransaction::TRANSFER_TYPES, true)) {
+                continue;
+            }
             $net += in_array($type, ['payment', 'income_adjustment']) ? $amount : -$amount;
         }
         $tenders = PaymentTender::orderBy('display_order')->get()->map(fn ($tender) => [

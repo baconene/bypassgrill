@@ -3,13 +3,16 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\AccountingSetting;
 use App\Models\FinancialTransaction;
+use App\Models\PaymentTender;
 use App\Services\OrderService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class FinancialTransactionController extends Controller {
-    public function index(Request $request): JsonResponse {
+    public function index(Request $request, bool $includeTransfers = true): JsonResponse {
         $this->checkReports();
         $includeAssetDeductions = $request->boolean('include_asset_deductions', true);
 
@@ -20,7 +23,7 @@ class FinancialTransactionController extends Controller {
             $openingBalance = (float) (FinancialTransaction::where('type', '!=', 'order')
                 ->when(! $includeAssetDeductions, $noAssetDeductions)
                 ->whereDate('transacted_at', '<', $request->start_date)
-                ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as bal")
+                ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE -amount END) as bal")
                 ->value('bal') ?? 0);
         }
 
@@ -35,18 +38,25 @@ class FinancialTransactionController extends Controller {
         $bal    = $openingBalance;
         $balMap = [];
         foreach ($periodTx as $tx) {
-            $bal = round($bal + (in_array($tx->type, ['payment', 'income_adjustment'])
-                ? (float) $tx->amount : -(float) $tx->amount), 2);
+            if (! $tx->isTransfer()) {
+                $bal = round($bal + (in_array($tx->type, ['payment', 'income_adjustment'])
+                    ? (float) $tx->amount : -(float) $tx->amount), 2);
+            }
             $balMap[$tx->id] = $bal;
         }
 
         $q = FinancialTransaction::with(['order', 'tender', 'user'])
             ->where('type', '!=', 'order')
+            ->when(! $includeTransfers, fn ($q) => $q->whereNotIn('type', FinancialTransaction::TRANSFER_TYPES))
             ->when(! $includeAssetDeductions, $noAssetDeductions)
             ->orderByDesc('transacted_at')
             ->orderByDesc('id');
 
-        if ($request->type)               $q->where('type', $request->type);
+        if ($request->type === 'internal_transfer') {
+            $q->whereIn('type', FinancialTransaction::TRANSFER_TYPES);
+        } elseif ($request->type) {
+            $q->where('type', $request->type);
+        }
         if ($request->start_date)         $q->whereDate('transacted_at', '>=', $request->start_date);
         if ($request->end_date)           $q->whereDate('transacted_at', '<=', $request->end_date);
         if ($request->payment_tender_id)  $q->where('payment_tender_id', $request->payment_tender_id);
@@ -126,7 +136,8 @@ class FinancialTransactionController extends Controller {
             ->selectRaw("payment_tender_id,
                 SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE 0 END) as total_in,
                 SUM(CASE WHEN type IN ('expense','payroll','asset_deduction','payout_share') THEN amount ELSE 0 END) as total_out,
-                COUNT(*) as cnt")
+                SUM(CASE WHEN type = 'transfer_in' THEN amount WHEN type = 'transfer_out' THEN -amount ELSE 0 END) as transfer_net,
+                SUM(CASE WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE 1 END) as cnt")
             ->groupBy('payment_tender_id')
             ->get()
             ->map(fn($r) => [
@@ -134,6 +145,7 @@ class FinancialTransactionController extends Controller {
                 'total_in'  => round((float) $r->total_in,  2),
                 'total_out' => round((float) $r->total_out, 2),
                 'net'       => round((float) $r->total_in - (float) $r->total_out, 2),
+                'transfer_net' => round((float) $r->transfer_net, 2),
                 'count'     => (int) $r->cnt,
             ])
             ->sortByDesc('net')
@@ -149,14 +161,14 @@ class FinancialTransactionController extends Controller {
         $balanceAsOfEnd = (float) (FinancialTransaction::where('type', '!=', 'order')
             ->when(! $includeAssetDeductions, $noAssetDeductions)
             ->whereDate('transacted_at', '<=', $end->toDateString())
-            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as bal")
+            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE -amount END) as bal")
             ->value('bal') ?? 0.0);
 
         // Balance brought forward: everything before the period, so opening + net = closing.
         $openingBalance = (float) (FinancialTransaction::where('type', '!=', 'order')
             ->when(! $includeAssetDeductions, $noAssetDeductions)
             ->whereDate('transacted_at', '<', $start->toDateString())
-            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as bal")
+            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE -amount END) as bal")
             ->value('bal') ?? 0.0);
 
         // Running balance per tender as of end date (cumulative, not period-only).
@@ -165,7 +177,7 @@ class FinancialTransactionController extends Controller {
             ->whereDate('transacted_at', '<=', $end->toDateString())
             ->with('tender')
             ->selectRaw("payment_tender_id,
-                SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as balance,
+                SUM(CASE WHEN type IN ('payment','income_adjustment','transfer_in') THEN amount ELSE -amount END) as balance,
                 COUNT(*) as cnt")
             ->groupBy('payment_tender_id')
             ->get()
@@ -242,7 +254,7 @@ class FinancialTransactionController extends Controller {
 
         $balance = round((float) ($base()
             ->whereDate('transacted_at', '<', $ranges[0][0]->toDateString())
-            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as bal")
+            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE -amount END) as bal")
             ->value('bal') ?? 0), 2);
 
         $rows = [];
@@ -251,8 +263,8 @@ class FinancialTransactionController extends Controller {
                 ->whereDate('transacted_at', '>=', $s->toDateString())
                 ->whereDate('transacted_at', '<=', $e->toDateString())
                 ->selectRaw("COALESCE(SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE 0 END), 0) as money_in,
-                    COALESCE(SUM(CASE WHEN type IN ('payment','income_adjustment') THEN 0 ELSE amount END), 0) as money_out,
-                    COUNT(*) as cnt")
+                    COALESCE(SUM(CASE WHEN type IN ('payment','income_adjustment','transfer_in','transfer_out') THEN 0 ELSE amount END), 0) as money_out,
+                    SUM(CASE WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE 1 END) as cnt")
                 ->first();
             $in  = round((float) $totals->money_in, 2);
             $out = round((float) $totals->money_out, 2);
@@ -304,7 +316,7 @@ class FinancialTransactionController extends Controller {
         $cents = static fn ($amount): int => (int) round((float) $amount * 100);
         $opening = $balance = $cents($base()
             ->where('transacted_at', '<', $start)
-            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as bal")
+            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE -amount END) as bal")
             ->value('bal'));
 
         // Preserve the actual ledger balance. Flag legacy descriptions for review;
@@ -315,7 +327,7 @@ class FinancialTransactionController extends Controller {
             ->selectRaw("DATE(transacted_at) as day,
                 SUM(CASE WHEN type = 'payment' THEN amount ELSE 0 END) as payments,
                 SUM(CASE WHEN type = 'income_adjustment' THEN amount ELSE 0 END) as adjustments,
-                SUM(CASE WHEN type NOT IN ('payment','income_adjustment') THEN amount ELSE 0 END) as money_out,
+                SUM(CASE WHEN type NOT IN ('payment','income_adjustment','transfer_in','transfer_out') THEN amount ELSE 0 END) as money_out,
                 SUM(CASE WHEN type = 'income_adjustment' AND (
                     LOWER(description) LIKE 'transfer from %' OR LOWER(description) LIKE 'tender rebalance%'
                 ) THEN amount ELSE 0 END) as flagged_adjustments")
@@ -386,7 +398,7 @@ class FinancialTransactionController extends Controller {
         // All-time running balance up to the day before this window
         $openingBalance = (float) (FinancialTransaction::where('type', '!=', 'order')
             ->whereDate('transacted_at', '<', $start->toDateString())
-            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as bal")
+            ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE -amount END) as bal")
             ->value('bal') ?? 0);
 
         $rows = FinancialTransaction::where('type', '!=', 'order')
@@ -394,7 +406,7 @@ class FinancialTransactionController extends Controller {
             ->selectRaw("DATE(transacted_at) as date,
                 SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE 0 END) as income,
                 SUM(CASE WHEN type IN ('expense','payroll','asset_deduction','payout_share') THEN amount ELSE 0 END) as expense,
-                SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as net_change")
+                SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount WHEN type IN ('transfer_in','transfer_out') THEN 0 ELSE -amount END) as net_change")
             ->groupByRaw('DATE(transacted_at)')
             ->orderBy('date')
             ->get()
@@ -421,6 +433,10 @@ class FinancialTransactionController extends Controller {
 
     public function store(Request $request): JsonResponse {
         if (! auth()->user()?->hasAnyRole('admin', 'auditor')) abort(403);
+        if ($request->input('type') === 'internal_transfer') {
+            return $this->storeInternalTransfer($request);
+        }
+
         \Log::info('💾 POST /financial-transactions received', ['transacted_at_raw' => $request->input('transacted_at')]);
 
         $data = $request->validate([
@@ -456,6 +472,63 @@ class FinancialTransactionController extends Controller {
         return response()->json($tx, 201);
     }
 
+    private function storeInternalTransfer(Request $request): JsonResponse
+    {
+        abort_unless($request->user()?->hasRole('admin'), 403);
+
+        $data = $request->validate([
+            'amount' => 'required|numeric|decimal:0,2|min:0.01|max:9999999999.99',
+            'description' => 'required|string|max:255',
+            'notes' => 'nullable|string|max:2000',
+            'transacted_at' => 'required|date_format:Y-m-d\\TH:i|before_or_equal:now',
+            'payment_tender_id' => 'required|integer|exists:payment_tenders,id',
+            'destination_tender_id' => 'required|integer|different:payment_tender_id|exists:payment_tenders,id',
+            'client_id' => 'required|uuid',
+        ]);
+
+        return DB::transaction(function () use ($data, $request) {
+            $from = (int) $data['payment_tender_id'];
+            $to = (int) $data['destination_tender_id'];
+            $tenders = PaymentTender::query()->whereIn('id', [$from, $to])->orderBy('id')->lockForUpdate()->get();
+            $group = strtolower($data['client_id']);
+            $existing = FinancialTransaction::query()->where('transfer_id', $group)->get()->keyBy('type');
+            $amount = number_format((float) $data['amount'], 2, '.', '');
+
+            if ($existing->isNotEmpty()) {
+                $out = $existing->get('transfer_out');
+                $in = $existing->get('transfer_in');
+                abort_unless($out && $in
+                    && (int) $out->user_id === (int) $request->user()->id
+                    && (int) $out->payment_tender_id === $from
+                    && (int) $in->payment_tender_id === $to
+                    && $out->amount === $amount
+                    && $out->description === $data['description']
+                    && $out->notes === ($data['notes'] ?? null)
+                    && $out->transacted_at->format('Y-m-d\TH:i') === $data['transacted_at'],
+                    409, 'This transfer reference has already been used.');
+
+                return response()->json(['transfer_id' => $group, 'entries' => [$out, $in]]);
+            }
+
+            if ($tenders->count() !== 2 || $tenders->contains(fn ($tender) => ! $tender->is_active)) {
+                throw ValidationException::withMessages(['destination_tender_id' => 'Choose two different active tenders.']);
+            }
+
+            $base = [
+                'transfer_id' => $group,
+                'amount' => $amount,
+                'description' => $data['description'],
+                'notes' => $data['notes'] ?? null,
+                'transacted_at' => $data['transacted_at'],
+                'user_id' => $request->user()->id,
+            ];
+            $out = FinancialTransaction::create($base + ['type' => 'transfer_out', 'payment_tender_id' => $from]);
+            $in = FinancialTransaction::create($base + ['type' => 'transfer_in', 'payment_tender_id' => $to]);
+
+            return response()->json(['transfer_id' => $group, 'entries' => [$out, $in]], 201);
+        }, 3);
+    }
+
     public function update(Request $request, FinancialTransaction $financialTransaction): JsonResponse {
         if (! auth()->user()?->hasAnyRole('admin', 'auditor')) abort(403);
 
@@ -463,6 +536,7 @@ class FinancialTransactionController extends Controller {
             abort(422, 'Order records cannot be edited.');
         }
 
+        abort_if($financialTransaction->isTransfer(), 422, 'Transfers cannot be edited or deleted one side at a time. Record a reverse transfer to correct one.');
         $this->guardDepositAdjustment($financialTransaction);
 
         $data = $request->validate([
@@ -488,6 +562,7 @@ class FinancialTransactionController extends Controller {
             abort(422, 'Only manually created entries can be deleted.');
         }
 
+        abort_if($financialTransaction->isTransfer(), 422, 'Transfers cannot be edited or deleted one side at a time. Record a reverse transfer to correct one.');
         $this->guardDepositAdjustment($financialTransaction);
 
         // Order and payment entries belong to an order: remove the order with all its entries

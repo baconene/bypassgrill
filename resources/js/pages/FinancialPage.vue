@@ -48,6 +48,7 @@ interface FtSummary {
     balance_by_tender: { tender: string; balance: number; count: number }[];
     by_tender: { tender: string; total: number; count: number }[];
     net_by_tender: {
+        transfer_net?: number;
         tender: string;
         total_in: number;
         total_out: number;
@@ -151,7 +152,8 @@ const ftTransactions = ref<FtTransaction[]>([]);
 const ftMeta = ref<any>(null);
 const ftPage = ref(1);
 const entryForm = ref({
-    type: 'expense' as 'expense' | 'income_adjustment',
+    type: 'expense' as 'expense' | 'income_adjustment' | 'internal_transfer',
+    destination_tender_id: null as number | null,
     description: '',
     amount: '',
     notes: '',
@@ -166,6 +168,8 @@ const ftSortKey = ref<'transacted_at' | 'type' | 'amount' | 'description'>(
 );
 const ftSortDir = ref<'asc' | 'desc'>('desc');
 const tenders = ref<PaymentTender[]>([]);
+const activeTransferTenders = computed(() => tenders.value.filter((t) => t.is_active));
+let transferReference: string | null = null;
 const includeAssetDeductions = ref(true);
 const editingTx = ref<FtTransaction | null>(null);
 const editForm = ref({
@@ -326,6 +330,8 @@ const typeLabel = (t: string) =>
         payment: 'Payment',
         expense: 'Expense',
         income_adjustment: 'Income Adj.',
+        transfer_in: 'Transfer in',
+        transfer_out: 'Transfer out',
         payroll: 'Payroll',
         asset_deduction: 'Asset Deduction',
         payout_share: 'Payout Share',
@@ -336,12 +342,14 @@ const typeOptions = [
     { value: 'payment', label: 'Payments' },
     { value: 'expense', label: 'Expenses' },
     { value: 'income_adjustment', label: 'Income adj.' },
+    { value: 'internal_transfer', label: 'Transfers' },
     { value: 'payroll', label: 'Payroll' },
     { value: 'asset_deduction', label: 'Asset deductions' },
     { value: 'payout_share', label: 'Payout shares' },
 ];
 
-const isCredit = (t: string) => t === 'payment' || t === 'income_adjustment';
+const isCredit = (t: string) => ['payment', 'income_adjustment', 'transfer_in'].includes(t);
+const isTransfer = (t: string) => ['transfer_in', 'transfer_out'].includes(t);
 
 // ── Period ────────────────────────────────────────────────────────────────────
 const presets: { key: Preset; label: string }[] = [
@@ -573,6 +581,7 @@ const tenderRows = computed(() => {
                 total_in: flow?.total_in ?? 0,
                 total_out: flow?.total_out ?? 0,
                 net: flow?.net ?? 0,
+                transfer_net: flow?.transfer_net ?? 0,
                 count: flow?.count ?? 0,
                 balance: balances.get(name) ?? 0,
             };
@@ -940,12 +949,19 @@ const entryValid = computed(
         !!entryForm.value.description.trim() &&
         Number(entryForm.value.amount) > 0 &&
         !!entryForm.value.payment_tender_id &&
-        !!entryForm.value.transacted_at,
+        !!entryForm.value.transacted_at &&
+        (entryForm.value.type !== 'internal_transfer' ||
+            (isAdmin.value &&
+                activeTransferTenders.value.some((t) => t.id === entryForm.value.payment_tender_id) &&
+                activeTransferTenders.value.some((t) => t.id === entryForm.value.destination_tender_id) &&
+                entryForm.value.destination_tender_id !== entryForm.value.payment_tender_id)),
 );
 const openNewEntry = (type: 'expense' | 'income_adjustment' = 'expense') => {
     editingTx.value = null;
+    transferReference = null;
     entryForm.value = {
         type,
+        destination_tender_id: null,
         description: '',
         amount: '',
         notes: '',
@@ -960,10 +976,14 @@ const closeSheet = () => {
 };
 
 const saveEntry = async () => {
-    if (!entryValid.value) {
+    if (!entryValid.value || entrySaving.value) {
         return;
     }
 
+    const isInternal = entryForm.value.type === 'internal_transfer';
+    if (isInternal) {
+        transferReference ??= window.crypto.randomUUID();
+    }
     entrySaving.value = true;
     const recordedDate = entryForm.value.transacted_at.substring(0, 10);
     const payload = {
@@ -973,12 +993,16 @@ const saveEntry = async () => {
         notes: entryForm.value.notes || null,
         transacted_at: entryForm.value.transacted_at || null,
         payment_tender_id: entryForm.value.payment_tender_id || null,
+        ...(isInternal ? {
+            destination_tender_id: entryForm.value.destination_tender_id,
+            client_id: transferReference,
+        } : {}),
     };
 
     try {
         await api.post('/api/v1/financial-transactions', payload);
         const label =
-            entryForm.value.type === 'income_adjustment'
+            isInternal ? 'Internal transfer' : entryForm.value.type === 'income_adjustment'
                 ? 'Income adjustment'
                 : 'Expense';
         toast.success(`${label} recorded.`);
@@ -1109,7 +1133,7 @@ const openOrderRow = (tx: FtTransaction, e: MouseEvent) => {
     router.visit(href);
 };
 const canDelete = (tx: FtTransaction) =>
-    isAdmin.value || ['expense', 'income_adjustment'].includes(tx.type);
+    !isTransfer(tx.type) && (isAdmin.value || ['expense', 'income_adjustment'].includes(tx.type));
 
 watch(includeAssetDeductions, () => reload());
 
@@ -1483,6 +1507,9 @@ onBeforeUnmount(() => {
                                         }}
                                         this period</small
                                     >
+                                    <small v-if="row.transfer_net">
+                                        Internal transfers {{ row.transfer_net > 0 ? '+' : '−' }}{{ fmt(Math.abs(row.transfer_net)) }}
+                                    </small>
                                 </td>
                                 <td class="num is-in">
                                     +{{ fmt(row.total_in) }}
@@ -1785,7 +1812,7 @@ onBeforeUnmount(() => {
                                 </td>
                                 <td class="fin-actions">
                                     <button
-                                        v-if="tx.type !== 'order'"
+                                        v-if="tx.type !== 'order' && !isTransfer(tx.type)"
                                         :aria-label="`Edit ${tx.description}`"
                                         @click="startEdit(tx)"
                                     >
@@ -1863,7 +1890,7 @@ onBeforeUnmount(() => {
                             >
                             <div class="fin-actions">
                                 <button
-                                    v-if="tx.type !== 'order'"
+                                    v-if="tx.type !== 'order' && !isTransfer(tx.type)"
                                     :aria-label="`Edit ${tx.description}`"
                                     @click="startEdit(tx)"
                                 >
@@ -2449,7 +2476,21 @@ onBeforeUnmount(() => {
                                     >Money coming in</small
                                 >
                             </button>
+                            <button
+                                v-if="isAdmin"
+                                type="button"
+                                role="radio"
+                                :aria-checked="entryForm.type === 'internal_transfer'"
+                                @click="entryForm.type = 'internal_transfer'"
+                            >
+                                Internal transfer
+                                <small>Move between tenders</small>
+                            </button>
                         </div>
+                        <p v-if="entryForm.type === 'internal_transfer'" class="fin-muted">
+                            Record money that already moved. This changes the two tender balances,
+                            not sales, expenses, or total funds.
+                        </p>
                         <label
                             >Amount
                             <span class="fin-money"
@@ -2473,7 +2514,7 @@ onBeforeUnmount(() => {
                         /></label>
                         <div class="fin-form-row">
                             <label
-                                >Tender / account
+                                >{{ entryForm.type === 'internal_transfer' ? 'From tender' : 'Tender / account' }}
                                 <select
                                     v-model="entryForm.payment_tender_id"
                                     required
@@ -2486,12 +2527,24 @@ onBeforeUnmount(() => {
                                         Select tender
                                     </option>
                                     <option
-                                        v-for="t in tenders"
+                                        v-for="t in entryForm.type === 'internal_transfer' ? activeTransferTenders : tenders"
                                         :key="t.id"
                                         :value="t.id"
                                     >
                                         {{ t.name }}
                                     </option>
+                                </select>
+                            </label>
+                            <label v-if="entryForm.type === 'internal_transfer'">
+                                To tender
+                                <select v-model="entryForm.destination_tender_id" required>
+                                    <option :value="null" disabled>Select destination</option>
+                                    <option
+                                        v-for="t in activeTransferTenders"
+                                        :key="t.id"
+                                        :value="t.id"
+                                        :disabled="t.id === entryForm.payment_tender_id"
+                                    >{{ t.name }}</option>
                                 </select>
                             </label>
                             <label
@@ -2526,7 +2579,7 @@ onBeforeUnmount(() => {
                                 {{
                                     entrySaving
                                         ? 'Saving…'
-                                        : `Record ${entryForm.type === 'expense' ? 'expense' : 'income'}${Number(entryForm.amount) > 0 ? ' · ' + fmt(entryForm.amount) : ''}`
+                                        : `Record ${entryForm.type === 'internal_transfer' ? 'transfer' : entryForm.type === 'expense' ? 'expense' : 'income'}${Number(entryForm.amount) > 0 ? ' · ' + fmt(entryForm.amount) : ''}`
                                 }}
                             </button>
                         </footer>

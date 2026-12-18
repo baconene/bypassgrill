@@ -208,7 +208,7 @@ class MobilePosController extends Controller
         return response()->json(['transaction'=>$tx,'ingredient'=>$ingredient->fresh()],201);
     }
 
-    public function financialIndex(Request $request): JsonResponse { $this->authenticate($request); return app(FinancialTransactionController::class)->index($request); }
+    public function financialIndex(Request $request): JsonResponse { $this->authenticate($request); return app(FinancialTransactionController::class)->index($request, includeTransfers: false); }
     public function financialSummary(Request $request): JsonResponse { $this->authenticate($request); return app(FinancialTransactionController::class)->summary($request); }
     public function financialDaily(Request $request): JsonResponse { $this->authenticate($request); return app(FinancialTransactionController::class)->daily($request); }
     public function financialPeriods(Request $request): JsonResponse { $this->authenticate($request); return app(FinancialTransactionController::class)->periods($request); }

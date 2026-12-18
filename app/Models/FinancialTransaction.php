@@ -12,7 +12,7 @@ class FinancialTransaction extends Model {
         'type', 'amount', 'description',
         'order_id', 'payment_id', 'payment_tender_id', 'payroll_record_id',
         'distribution_snapshot_id', 'shareholder_id',
-        'user_id', 'notes', 'transacted_at', 'client_id',
+        'user_id', 'notes', 'transacted_at', 'client_id', 'transfer_id',
     ];
     protected $casts = [
         'amount'        => 'decimal:2',
@@ -23,6 +23,13 @@ class FinancialTransaction extends Model {
     {
         // Settings → Accounting can require an open deposit-control shift for anything reaching the ledger
         static::creating(fn () => \App\Services\DepositGate::ensureOpen());
+    }
+
+    public const TRANSFER_TYPES = ['transfer_in', 'transfer_out'];
+
+    public function isTransfer(): bool
+    {
+        return in_array($this->type, self::TRANSFER_TYPES, true);
     }
 
     public function order() { return $this->belongsTo(Order::class); }

@@ -269,7 +269,7 @@ class ReportController extends Controller
              SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE 0 END) as income,
              SUM(CASE WHEN type IN ('payment','income_adjustment') THEN 0 ELSE amount END) as expense"
         )
-            ->where('type', '!=', 'order')
+            ->whereNotIn('type', ['order', 'transfer_in', 'transfer_out'])
             ->when(! request()->boolean('include_asset_deductions', true), fn ($q) => $q->where('type', '!=', 'asset_deduction'))
             ->whereYear('transacted_at', $year)
             ->groupByRaw("DATE_FORMAT(transacted_at, '%Y-%m')")
@@ -304,7 +304,7 @@ class ReportController extends Controller
              SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE 0 END) as income,
              SUM(CASE WHEN type IN ('payment','income_adjustment') THEN 0 ELSE amount END) as expense"
         )
-            ->where('type', '!=', 'order')
+            ->whereNotIn('type', ['order', 'transfer_in', 'transfer_out'])
             ->when(! request()->boolean('include_asset_deductions', true), fn ($q) => $q->where('type', '!=', 'asset_deduction'))
             ->whereBetween('transacted_at', [$start, $end])
             ->groupByRaw('DATE(transacted_at)')
@@ -334,7 +334,7 @@ class ReportController extends Controller
 
         $byType = \App\Models\FinancialTransaction::selectRaw('type, SUM(amount) as total, COUNT(*) as count')
             ->whereBetween('transacted_at', [$start, $end])
-            ->where('type', '!=', 'order')
+            ->whereNotIn('type', ['order', 'transfer_in', 'transfer_out'])
             ->groupBy('type')
             ->get()
             ->map(fn ($r) => [
@@ -345,7 +345,7 @@ class ReportController extends Controller
             ->values();
 
         $byTender = \App\Models\FinancialTransaction::whereBetween('transacted_at', [$start, $end])
-            ->where('type', '!=', 'order')
+            ->whereNotIn('type', ['order', 'transfer_in', 'transfer_out'])
             ->with('tender')
             ->selectRaw("payment_tender_id,
                 SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE 0 END) as total_in,

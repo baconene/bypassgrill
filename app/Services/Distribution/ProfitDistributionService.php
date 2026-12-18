@@ -120,7 +120,7 @@ class ProfitDistributionService
         $assets = (float) DB::table('financial_transactions')->where('type', 'asset_deduction')
             ->whereBetween('transacted_at', [Carbon::parse($start)->startOfDay(), Carbon::parse($end)->endOfDay()])->sum('amount');
         // Same brought-forward ledger balance as Financial, including earlier payouts.
-        $opening = (float) (DB::table('financial_transactions')->where('type', '!=', 'order')
+        $opening = (float) (DB::table('financial_transactions')->whereNotIn('type', ['order', 'transfer_in', 'transfer_out'])
             ->whereDate('transacted_at', '<', $start)
             ->selectRaw("SUM(CASE WHEN type IN ('payment','income_adjustment') THEN amount ELSE -amount END) as balance")
             ->value('balance') ?? 0);
