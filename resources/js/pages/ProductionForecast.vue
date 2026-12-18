@@ -73,10 +73,12 @@ type HeatmapPace = {
     morning_forecast: number;
     paid_at_cutoff: number;
     typical_share_pct: number;
+    typical_remaining: number | null;
     sample_days: number;
     closing_estimate: number;
 };
 const heatmapPace = ref<HeatmapPace | null>(null);
+const paceTime = computed(() => `${(heatmapPace.value?.cutoff_hour ?? 19) - 12} PM`);
 const days = ref<Day[]>([]);
 const month = ref<Month>([]);
 const accuracy = ref<Accuracy>();
@@ -137,17 +139,19 @@ onUnmounted(() => scope.abort());
         <template v-else-if="day">
             <section class="rounded-lg border border-[#ded7cb] bg-[#fffcf6] p-4" aria-label="Heatmap sales pace">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-lg font-bold">7 PM sales pace</h2>
+                    <h2 class="text-lg font-bold">{{ heatmapPace ? paceTime + ' sales pace' : 'Evening sales pace' }}</h2>
                     <Link href="/reports?tab=heatmap" class="text-sm font-semibold text-[#ad3b19] underline">Peak Hours</Link>
                 </div>
                 <template v-if="heatmapPace">
-                    <p class="text-sm text-[#68665f]">{{ dateLabel(heatmapPace.service_date) }} · uses sales recorded before 7 PM Manila</p>
+                    <p class="text-sm text-[#68665f]">{{ dateLabel(heatmapPace.service_date) }} · uses sales recorded before {{ paceTime }} Manila</p>
                     <dl class="mt-3 grid gap-2 sm:grid-cols-3">
                         <div><dt class="text-sm text-[#68665f]">Morning forecast</dt><dd class="font-bold">{{ pesos.format(heatmapPace.morning_forecast) }}</dd></div>
-                        <div><dt class="text-sm text-[#68665f]">Paid by 7 PM</dt><dd class="font-bold">{{ pesos.format(heatmapPace.paid_at_cutoff) }}</dd></div>
+                        <div><dt class="text-sm text-[#68665f]">Paid by {{ paceTime }}</dt><dd class="font-bold">{{ pesos.format(heatmapPace.paid_at_cutoff) }}</dd></div>
                         <div><dt class="text-sm text-[#68665f]">Estimated closing sales</dt><dd class="font-bold">{{ pesos.format(heatmapPace.closing_estimate) }}</dd></div>
                     </dl>
-                    <p class="mt-2 text-xs text-[#68665f]">On {{ heatmapPace.sample_days }} comparable weekdays, about {{ heatmapPace.typical_share_pct }}% of sales arrived before 7 PM. This estimate does not change the morning stock plan.</p>
+                    <p class="mt-2 text-xs text-[#68665f]"><template v-if="heatmapPace.typical_remaining != null">On {{ heatmapPace.sample_days }} comparable weekdays, typical sales after {{ paceTime }} were {{ pesos.format(heatmapPace.typical_remaining) }}.</template>
+                        <template v-else>On {{ heatmapPace.sample_days }} comparable weekdays, about {{ heatmapPace.typical_share_pct }}% of sales arrived before {{ paceTime }}.</template>
+                        The estimate updates at 7, 8 and 9 PM without changing the morning stock plan.</p>
                 </template>
                 <p v-else class="text-sm text-[#68665f]">Available after 7 PM on a service day with a saved morning forecast, paid sales and at least four comparable past dates.</p>
                 <button type="button" class="mt-2 min-h-11 rounded border border-[#ded7cb] px-3 text-sm font-semibold" @click="load">Refresh sales pace</button>

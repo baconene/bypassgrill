@@ -15,7 +15,7 @@ class HeatmapSalesPaceTest extends TestCase
 
     public function test_pace_uses_saved_morning_forecast_and_only_receipts_available_before_cutoff(): void
     {
-        $today = CarbonImmutable::parse('2026-12-18 20:00:00', 'Asia/Manila');
+        $today = CarbonImmutable::parse('2026-12-18 19:30:00', 'Asia/Manila');
         $user = User::factory()->create();
         DB::table('production_forecast_snapshots')->insert([
             'run_type' => 'live', 'forecast_as_of' => '2026-12-18', 'service_date' => '2026-12-18',
@@ -42,7 +42,15 @@ class HeatmapSalesPaceTest extends TestCase
         $this->assertEquals(50, $point['typical_share_pct']);
         $this->assertEquals(10500, $point['closing_estimate']);
         $this->assertSame(5, $point['sample_days']);
-        $this->assertSame($point, $pace->latest($today->addDay()->setTime(8, 0)));
+        $eight = $pace->latest($today->setTime(20, 0));
+        $this->assertSame(20, $eight['cutoff_hour']);
+        $this->assertEquals(17000, $eight['paid_at_cutoff']);
+        $this->assertEquals(28000, $eight['closing_estimate']);
+        $nine = $pace->latest($today->setTime(21, 0));
+        $this->assertSame(21, $nine['cutoff_hour']);
+        $this->assertEquals(0, $nine['typical_remaining']);
+        $this->assertEquals(17000, $nine['closing_estimate']);
+        $this->assertSame($nine, $pace->latest($today->addDay()->setTime(8, 0)));
         $this->assertDatabaseCount('production_forecast_snapshots', 1);
         DB::table('production_forecast_snapshots')->update(['captured_at' => '2026-12-18 18:05:00']);
         $this->assertNull($pace->latest($today));
