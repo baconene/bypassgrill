@@ -11,9 +11,9 @@ class AccountingSetting extends Model
 
     protected $table = 'accounting_settings';
 
-    protected $fillable = ['period_start_day'];
+    protected $fillable = ['period_start_day', 'require_open_deposit_control'];
 
-    protected $casts = ['period_start_day' => 'integer'];
+    protected $casts = ['period_start_day' => 'integer', 'require_open_deposit_control' => 'boolean'];
 
     public static function getSetting(): self
     {
@@ -25,6 +25,12 @@ class AccountingSetting extends Model
     public static function startDay(): int
     {
         return static::getSetting()->period_start_day ?: self::DEFAULT_START_DAY;
+    }
+
+    /** When true, no financial transaction may be recorded unless a deposit-control shift is open. */
+    public static function requiresOpenDepositControl(): bool
+    {
+        return (bool) static::getSetting()->require_open_deposit_control;
     }
 
     /**

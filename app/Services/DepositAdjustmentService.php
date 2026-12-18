@@ -169,7 +169,8 @@ class DepositAdjustmentService
             $shiftId = $adjustment->deposit_control_id;
             $label = $over ? 'over' : 'short';
 
-            $transaction = FinancialTransaction::create([
+            // Posted after the shift is counted, when no shift may be open: part of deposit control itself
+            $transaction = \App\Services\DepositGate::bypass(fn () => FinancialTransaction::create([
                 'type' => $over ? 'income_adjustment' : 'expense',
                 'amount' => abs($amount),
                 'payment_tender_id' => $tender->id,
@@ -180,7 +181,7 @@ class DepositAdjustmentService
                     'Overall balance adjustment for deposit control shift #%d (%s by ₱%s). Requested by %s. Approved by %s. Reason: %s',
                     $shiftId, $label, number_format(abs($amount), 2), $adjustment->requester?->name ?? 'unknown', $approvers, $adjustment->reason,
                 ),
-            ]);
+            ]));
 
             $adjustment->update([
                 'status' => 'posted',

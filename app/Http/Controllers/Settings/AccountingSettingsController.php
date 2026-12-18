@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
 use App\Models\AccountingSetting;
+use App\Services\DepositGate;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -18,7 +19,9 @@ class AccountingSettingsController extends Controller
         return Inertia::render('settings/Accounting', [
             'settings' => [
                 'period_start_day' => AccountingSetting::startDay(),
+                'require_open_deposit_control' => AccountingSetting::requiresOpenDepositControl(),
             ],
+            'depositOpen' => DepositGate::isOpen(),
         ]);
     }
 
@@ -28,6 +31,7 @@ class AccountingSettingsController extends Controller
 
         $validated = $request->validate([
             'period_start_day' => 'required|integer|min:1|max:28',
+            'require_open_deposit_control' => 'sometimes|boolean',
         ]);
 
         AccountingSetting::getSetting()->update($validated);

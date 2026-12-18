@@ -19,6 +19,12 @@ class FinancialTransaction extends Model {
         'transacted_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // Settings → Accounting can require an open deposit-control shift for anything reaching the ledger
+        static::creating(fn () => \App\Services\DepositGate::ensureOpen());
+    }
+
     public function order() { return $this->belongsTo(Order::class); }
     public function payment() { return $this->belongsTo(Payment::class); }
     public function tender() { return $this->belongsTo(PaymentTender::class, 'payment_tender_id'); }
