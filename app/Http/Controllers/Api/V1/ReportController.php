@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Services\AnalyticsService;
 use App\Services\ForecastSnapshots;
+use App\Services\HeatmapSalesPace;
 use App\Services\OperatingInsights;
 use App\Services\ReportService;
 use App\Services\SalesDayInsights;
@@ -36,12 +37,16 @@ class ReportController extends Controller
         );
     }
 
-    public function productionForecast(OperatingInsights $insights, ForecastSnapshots $snapshots): JsonResponse
+    public function productionForecast(OperatingInsights $insights, ForecastSnapshots $snapshots, HeatmapSalesPace $pace): JsonResponse
     {
         $this->checkPermission();
 
-        return response()->json($insights->forecast(CarbonImmutable::now(StoreWeather::TIMEZONE))
-            + ['accuracy' => $snapshots->summary()]);
+        $now = CarbonImmutable::now(StoreWeather::TIMEZONE);
+
+        return response()->json($insights->forecast($now) + [
+            'accuracy' => $snapshots->summary(),
+            'heatmap_pace' => $pace->latest($now),
+        ]);
     }
 
     public function predictions(Request $request, ForecastSnapshots $snapshots): JsonResponse

@@ -67,6 +67,16 @@ const modelLabel = {
 const qty = (value: number) => Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, '');
 type Month = InstanceType<typeof MonthlyForecastChart>['$props']['days'];
 type Accuracy = InstanceType<typeof ForecastAccuracy>['$props']['accuracy'];
+type HeatmapPace = {
+    service_date: string;
+    cutoff_hour: number;
+    morning_forecast: number;
+    paid_at_cutoff: number;
+    typical_share_pct: number;
+    sample_days: number;
+    closing_estimate: number;
+};
+const heatmapPace = ref<HeatmapPace | null>(null);
 const days = ref<Day[]>([]);
 const month = ref<Month>([]);
 const accuracy = ref<Accuracy>();
@@ -94,12 +104,13 @@ function plan(day: Day) {
 async function load() {
     state.value = 'loading';
     try {
-        const { data } = await api.get<{ days: Day[]; model: Model; month: Month; accuracy: Accuracy; economics?: Economics }>('/api/v1/reports/production-forecast', { signal: scope.signal, timeout: 26000 });
+        const { data } = await api.get<{ days: Day[]; model: Model; month: Month; accuracy: Accuracy; economics?: Economics; heatmap_pace?: HeatmapPace | null }>('/api/v1/reports/production-forecast', { signal: scope.signal, timeout: 26000 });
         days.value = data.days;
         model.value = data.model;
         economics.value = data.economics;
         month.value = data.month ?? [];
         accuracy.value = data.accuracy;
+        heatmapPace.value = data.heatmap_pace ?? null;
         state.value = 'ready';
     } catch {
         if (!scope.signal.aborted) state.value = 'error';
@@ -124,6 +135,23 @@ onUnmounted(() => scope.abort());
             Forecast unavailable. <button type="button" class="min-h-11 px-2 text-[#ad3b19] underline" @click="load">Try again</button>
         </div>
         <template v-else-if="day">
+            <section class="rounded-lg border border-[#ded7cb] bg-[#fffcf6] p-4" aria-label="Heatmap sales pace">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <h2 class="text-lg font-bold">7 PM sales pace</h2>
+                    <Link href="/reports?tab=heatmap" class="text-sm font-semibold text-[#ad3b19] underline">Peak Hours</Link>
+                </div>
+                <template v-if="heatmapPace">
+                    <p class="text-sm text-[#68665f]">{{ dateLabel(heatmapPace.service_date) }} · uses sales recorded before 7 PM Manila</p>
+                    <dl class="mt-3 grid gap-2 sm:grid-cols-3">
+                        <div><dt class="text-sm text-[#68665f]">Morning forecast</dt><dd class="font-bold">{{ pesos.format(heatmapPace.morning_forecast) }}</dd></div>
+                        <div><dt class="text-sm text-[#68665f]">Paid by 7 PM</dt><dd class="font-bold">{{ pesos.format(heatmapPace.paid_at_cutoff) }}</dd></div>
+                        <div><dt class="text-sm text-[#68665f]">Estimated closing sales</dt><dd class="font-bold">{{ pesos.format(heatmapPace.closing_estimate) }}</dd></div>
+                    </dl>
+                    <p class="mt-2 text-xs text-[#68665f]">On {{ heatmapPace.sample_days }} comparable weekdays, about {{ heatmapPace.typical_share_pct }}% of sales arrived before 7 PM. This estimate does not change the morning stock plan.</p>
+                </template>
+                <p v-else class="text-sm text-[#68665f]">Available after 7 PM on a service day with a saved morning forecast, paid sales and at least four comparable past dates.</p>
+                <button type="button" class="mt-2 min-h-11 rounded border border-[#ded7cb] px-3 text-sm font-semibold" @click="load">Refresh sales pace</button>
+            </section>
             <MonthlyForecastChart v-if="month.length" :days="month" />
 
             <nav aria-label="Service dates" class="grid grid-cols-1 gap-2 sm:grid-cols-3">
