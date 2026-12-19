@@ -1,6 +1,6 @@
 // BypassGrill POS — Service Worker
 // Bump SW_VERSION when deploying a new build so old caches are cleared.
-const SW_VERSION = 'v1'
+const SW_VERSION = 'v2'
 const STATIC_CACHE  = `static-${SW_VERSION}`
 const API_CACHE     = `api-menu-${SW_VERSION}`
 const PAGE_CACHE    = `pages-${SW_VERSION}`
@@ -11,7 +11,12 @@ self.addEventListener('install', event => {
     self.skipWaiting()
     // Pre-cache /pos so it's always available as an offline fallback
     event.waitUntil(
-        caches.open(PAGE_CACHE).then(cache => cache.add('/pos').catch(() => {}))
+        // Sent as an AJAX request so a signed-out visit doesn't make Laravel remember /pos as
+        // the page to return to after login (staff can't open the POS and would land on a 403).
+        caches.open(PAGE_CACHE).then(async cache => {
+            const res = await fetch('/pos', { headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json, text/html' }, credentials: 'same-origin' })
+            if (res.ok) await cache.put('/pos', res)
+        }).catch(() => {})
     )
 })
 
