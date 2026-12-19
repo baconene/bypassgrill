@@ -1,9 +1,22 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { Head, router } from '@inertiajs/vue3'
-import { ArrowLeft, ShoppingBag, User, MapPin, Clock, CreditCard, Package, Receipt, Printer, Pencil, X, Plus, Minus, Trash2, Check, Search, Eye, Copy, ArrowUpRight, Flame } from 'lucide-vue-next'
-import { toast } from 'vue-sonner'
-import api from '@/utils/api'
+import { Head, router } from '@inertiajs/vue3';
+import {
+    ArrowLeft,
+    Check,
+    ChevronDown,
+    Copy,
+    Eye,
+    Minus,
+    Pencil,
+    Plus,
+    Printer,
+    Search,
+    Trash2,
+    X,
+} from 'lucide-vue-next';
+import { computed, onMounted, ref } from 'vue';
+import { toast } from 'vue-sonner';
+import api from '@/utils/api';
 
 defineOptions({
     layout: {
@@ -12,548 +25,1125 @@ defineOptions({
             { title: 'Order Detail', href: '#' },
         ],
     },
-})
+});
 
-interface Modifier  { name: string; price: number }
+interface Modifier {
+    name: string;
+    price: number;
+}
 interface OrderItem {
-    id: number; product_id: number; product_name: string; category_name: string | null
-    quantity: number; unit_price: number; unit_cost: number
-    subtotal: number; cost_subtotal: number
-    special_instructions: string | null; modifiers: Modifier[]
+    id: number;
+    product_id: number;
+    product_name: string;
+    category_name: string | null;
+    quantity: number;
+    unit_price: number;
+    unit_cost: number;
+    subtotal: number;
+    cost_subtotal: number;
+    special_instructions: string | null;
+    modifiers: Modifier[];
 }
-interface Payment { id: number; amount: number; tender: string; status: string; reference: string | null; created_at: string }
+interface Payment {
+    id: number;
+    amount: number;
+    tender: string;
+    status: string;
+    reference: string | null;
+    created_at: string;
+}
 interface Order {
-    id: number; queue_number: number | null; order_type: string; order_type_label: string
-    status: string; payment_status: string; table_number: string | null
-    customer_name: string | null; customer_contact: string | null; customer_address: string | null
-    notes: string | null; subtotal: number; discount_amount: number; tax_amount: number; total_amount: number
-    created_at: string; completed_at: string | null; created_by: string | null
-    public_token: string | null
-    items: OrderItem[]; payments: Payment[]
+    id: number;
+    queue_number: number | null;
+    order_type: string;
+    order_type_label: string;
+    status: string;
+    payment_status: string;
+    table_number: string | null;
+    customer_name: string | null;
+    customer_contact: string | null;
+    customer_address: string | null;
+    notes: string | null;
+    subtotal: number;
+    discount_amount: number;
+    tax_amount: number;
+    total_amount: number;
+    created_at: string;
+    completed_at: string | null;
+    created_by: string | null;
+    public_token: string | null;
+    items: OrderItem[];
+    payments: Payment[];
 }
-interface Product { id: number; name: string; price: number; category?: { name: string } | null }
-interface EditItem { product_id: number; product_name: string; unit_price: number; quantity: number }
+interface Product {
+    id: number;
+    name: string;
+    price: number;
+    category?: { name: string } | null;
+}
+interface EditItem {
+    product_id: number;
+    product_name: string;
+    unit_price: number;
+    quantity: number;
+}
 
-const props = defineProps<{ order: Order }>()
+const props = defineProps<{ order: Order }>();
 
-const printing    = ref(false)
-const editing     = ref(false)
-const saving      = ref(false)
-const showPublicUrl = ref(false)
-const urlCopied     = ref(false)
+const printing = ref(false);
+const editing = ref(false);
+const saving = ref(false);
+const showPublicUrl = ref(false);
+const urlCopied = ref(false);
+// Bumped to replay the "printing" animation of the receipt
+const printRun = ref(0);
 
 const publicUrl = computed(() =>
     props.order.public_token
         ? `${window.location.origin}/public/orders/${props.order.public_token}`
-        : null
-)
+        : null,
+);
 
 const copyPublicUrl = async () => {
-    if (!publicUrl.value) return
-    await navigator.clipboard.writeText(publicUrl.value)
-    urlCopied.value = true
-    setTimeout(() => { urlCopied.value = false }, 2000)
-}
+    if (!publicUrl.value) {
+        return;
+    }
 
-const products     = ref<Product[]>([])
-const productSearch = ref('')
-const showDropdown  = ref(false)
+    await navigator.clipboard.writeText(publicUrl.value);
+    urlCopied.value = true;
+    setTimeout(() => {
+        urlCopied.value = false;
+    }, 2000);
+};
 
-const editNotes      = ref('')
-const editDiscount   = ref(0)
-const editCreatedAt  = ref('')
-const editItems      = ref<EditItem[]>([])
+const copyOrderNumber = async () => {
+    try {
+        await navigator.clipboard.writeText(String(props.order.id));
+        toast.success(`Order #${props.order.id} copied`);
+    } catch {
+        // Clipboard can be blocked; nothing else to do.
+    }
+};
 
-const backUrl = new URLSearchParams(window.location.search).get('back')
-const goBack = () => backUrl ? router.visit(backUrl) : window.history.back()
+const products = ref<Product[]>([]);
+const productSearch = ref('');
+const showDropdown = ref(false);
+const hideDropdownSoon = () =>
+    setTimeout(() => {
+        showDropdown.value = false;
+    }, 150);
 
-const fmt = (v: number) => '₱' + v.toLocaleString('en-PH', { minimumFractionDigits: 2 })
+const editNotes = ref('');
+const editDiscount = ref(0);
+const editCreatedAt = ref('');
+const editItems = ref<EditItem[]>([]);
 
+const backUrl = new URLSearchParams(window.location.search).get('back');
+const goBack = () => (backUrl ? router.visit(backUrl) : window.history.back());
+
+const fmt = (v: number) =>
+    '₱' + v.toLocaleString('en-PH', { minimumFractionDigits: 2 });
+
+const toDate = (s: string) => new Date(s.replace(' ', 'T'));
 const fmtDatetime = (s: string | null) => {
-    if (!s) return '—'
-    return new Date(s.replace(' ', 'T')).toLocaleString('en-PH', {
-        month: 'short', day: 'numeric', year: 'numeric',
-        hour: '2-digit', minute: '2-digit', hour12: true,
-    })
-}
+    if (!s) {
+        return '—';
+    }
+
+    return toDate(s).toLocaleString('en-PH', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+    });
+};
+const fmtDate = (s: string) =>
+    toDate(s).toLocaleDateString('en-PH', {
+        month: 'short',
+        day: '2-digit',
+        year: 'numeric',
+    });
+const fmtTime = (s: string) =>
+    toDate(s).toLocaleTimeString('en-PH', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+    });
 
 const statusLabel: Record<string, string> = {
-    pending: 'Pending', preparing: 'Preparing', ready: 'Ready',
-    completed: 'Completed', cancelled: 'Cancelled',
-}
+    pending: 'Pending',
+    preparing: 'Preparing',
+    ready: 'Ready',
+    completed: 'Completed',
+    cancelled: 'Cancelled',
+};
 const payLabel: Record<string, string> = {
-    paid: 'Paid', pending: 'Unpaid', refunded: 'Refunded', voided: 'Voided',
-}
+    paid: 'Paid',
+    pending: 'Unpaid',
+    refunded: 'Refunded',
+    voided: 'Voided',
+};
 
-const totalCost   = computed(() => props.order.items.reduce((s, i) => s + i.cost_subtotal, 0))
-const grossProfit = computed(() => props.order.total_amount - totalCost.value)
+// ── Status tracker ──
+const steps = ['pending', 'preparing', 'ready', 'completed'] as const;
+const stepIndex = computed(() =>
+    steps.indexOf(props.order.status as (typeof steps)[number]),
+);
+const cancelled = computed(() => props.order.status === 'cancelled');
+const turnaround = computed(() => {
+    if (!props.order.completed_at || !props.order.created_at) {
+        return null;
+    }
 
+    const mins = Math.round(
+        (toDate(props.order.completed_at).getTime() -
+            toDate(props.order.created_at).getTime()) /
+            60000,
+    );
+
+    if (mins < 0) {
+        return null;
+    }
+
+    return mins < 60
+        ? `${mins} min`
+        : `${Math.floor(mins / 60)} hr ${mins % 60} min`;
+});
+
+// ── Money ──
+const qtyTotal = computed(() =>
+    props.order.items.reduce((s, i) => s + i.quantity, 0),
+);
+const totalCost = computed(() =>
+    props.order.items.reduce((s, i) => s + i.cost_subtotal, 0),
+);
+const grossProfit = computed(() => props.order.total_amount - totalCost.value);
+const margin = computed(() =>
+    props.order.total_amount > 0
+        ? Math.round((grossProfit.value / props.order.total_amount) * 100)
+        : 0,
+);
+const paidTotal = computed(() =>
+    props.order.payments
+        .filter((p) => !['refunded', 'voided', 'failed'].includes(p.status))
+        .reduce((s, p) => s + p.amount, 0),
+);
+const balance = computed(
+    () => Math.round((props.order.total_amount - paidTotal.value) * 100) / 100,
+);
+
+// ── Receipt interaction ──
+const openItems = ref<Set<number>>(new Set());
+const toggleItem = (id: number) => {
+    const next = new Set(openItems.value);
+
+    if (next.has(id)) {
+        next.delete(id);
+    } else {
+        next.add(id);
+    }
+
+    openItems.value = next;
+};
+const allOpen = computed(
+    () =>
+        props.order.items.length > 0 &&
+        openItems.value.size === props.order.items.length,
+);
+const toggleAll = () => {
+    openItems.value = allOpen.value
+        ? new Set()
+        : new Set(props.order.items.map((i) => i.id));
+};
+
+// Decorative barcode bars derived from the order number so each receipt looks unique
+const barcode = computed(() => {
+    const seed = String(props.order.id).padStart(6, '0') + '7319';
+
+    return Array.from({ length: 34 }, (_, i) => {
+        const d = Number(seed[i % seed.length]);
+
+        return { w: 1 + ((d + i) % 3), gap: 1 + (d % 2) };
+    });
+});
+
+// ── Swipe deck (phones) ──
+const deck = ref<HTMLElement | null>(null);
+const deckIndex = ref(0);
+const stubCount = computed(
+    () =>
+        2 +
+        (hasCustomer.value ? 1 : 0) +
+        (totalCost.value > 0 ? 1 : 0) +
+        (publicUrl.value ? 1 : 0),
+);
+const hasCustomer = computed(
+    () =>
+        !!(
+            props.order.customer_name ||
+            props.order.table_number ||
+            props.order.customer_contact ||
+            props.order.customer_address
+        ),
+);
+const onDeckScroll = () => {
+    const el = deck.value;
+
+    if (!el || !el.firstElementChild) {
+        return;
+    }
+
+    const w = (el.firstElementChild as HTMLElement).offsetWidth + 12;
+    deckIndex.value = Math.round(el.scrollLeft / w);
+};
+const goToStub = (i: number) => {
+    const el = deck.value;
+
+    if (!el || !el.firstElementChild) {
+        return;
+    }
+
+    const w = (el.firstElementChild as HTMLElement).offsetWidth + 12;
+    el.scrollTo({ left: i * w, behavior: 'smooth' });
+};
+
+onMounted(() => {
+    printRun.value++;
+});
+
+// ── Edit ──
 const editTotal = computed(() =>
-    Math.max(0, editItems.value.reduce((s, i) => s + i.unit_price * i.quantity, 0) - (editDiscount.value || 0))
-)
+    Math.max(
+        0,
+        editItems.value.reduce((s, i) => s + i.unit_price * i.quantity, 0) -
+            (editDiscount.value || 0),
+    ),
+);
 
 const filteredProducts = computed(() => {
-    const q = productSearch.value.toLowerCase().trim()
-    if (!q) return products.value.slice(0, 20)
-    return products.value.filter(p => p.name.toLowerCase().includes(q)).slice(0, 20)
-})
+    const q = productSearch.value.toLowerCase().trim();
+
+    if (!q) {
+        return products.value.slice(0, 20);
+    }
+
+    return products.value
+        .filter((p) => p.name.toLowerCase().includes(q))
+        .slice(0, 20);
+});
 
 const startEdit = async () => {
     if (!products.value.length) {
         try {
-            const res = await api.get('/api/v1/products')
-            products.value = res.data
+            const res = await api.get('/api/v1/products');
+            products.value = res.data;
         } catch {
-            toast.error('Could not load products')
-            return
+            toast.error('Could not load products');
+
+            return;
         }
     }
-    editNotes.value     = props.order.notes ?? ''
-    editDiscount.value  = props.order.discount_amount ?? 0
-    editCreatedAt.value = props.order.created_at ? props.order.created_at.replace(' ', 'T').substring(0, 16) : ''
-    editItems.value     = props.order.items.map(i => ({
-        product_id: i.product_id, product_name: i.product_name,
-        unit_price: i.unit_price, quantity: i.quantity,
-    }))
-    productSearch.value = ''
-    showDropdown.value  = false
-    editing.value = true
-}
 
-const cancelEdit = () => { editing.value = false }
+    editNotes.value = props.order.notes ?? '';
+    editDiscount.value = props.order.discount_amount ?? 0;
+    editCreatedAt.value = props.order.created_at
+        ? props.order.created_at.replace(' ', 'T').substring(0, 16)
+        : '';
+    editItems.value = props.order.items.map((i) => ({
+        product_id: i.product_id,
+        product_name: i.product_name,
+        unit_price: i.unit_price,
+        quantity: i.quantity,
+    }));
+    productSearch.value = '';
+    showDropdown.value = false;
+    editing.value = true;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+
+const cancelEdit = () => {
+    editing.value = false;
+};
 
 const addProduct = (p: Product) => {
-    const existing = editItems.value.find(i => i.product_id === p.id)
-    if (existing) { existing.quantity++ }
-    else { editItems.value.push({ product_id: p.id, product_name: p.name, unit_price: p.price, quantity: 1 }) }
-    productSearch.value = ''
-    showDropdown.value  = false
-}
+    const existing = editItems.value.find((i) => i.product_id === p.id);
+
+    if (existing) {
+        existing.quantity++;
+    } else {
+        editItems.value.push({
+            product_id: p.id,
+            product_name: p.name,
+            unit_price: p.price,
+            quantity: 1,
+        });
+    }
+
+    productSearch.value = '';
+    showDropdown.value = false;
+};
 
 const changeQty = (index: number, delta: number) => {
-    editItems.value[index].quantity = Math.max(1, editItems.value[index].quantity + delta)
-}
+    editItems.value[index].quantity = Math.max(
+        1,
+        editItems.value[index].quantity + delta,
+    );
+};
 
-const removeItem = (index: number) => { editItems.value.splice(index, 1) }
+const removeItem = (index: number) => {
+    editItems.value.splice(index, 1);
+};
 
 const saveEdit = async () => {
-    if (editItems.value.length === 0) { toast.error('Order must have at least one item'); return }
-    saving.value = true
+    if (editItems.value.length === 0) {
+        toast.error('Order must have at least one item');
+
+        return;
+    }
+
+    saving.value = true;
+
     try {
         await api.put('/api/v1/orders/' + props.order.id, {
             notes: editNotes.value || null,
             discount_amount: editDiscount.value || 0,
             created_at: editCreatedAt.value || null,
-            items: editItems.value.map(i => ({ product_id: i.product_id, quantity: i.quantity })),
-        })
-        toast.success('Order updated')
-        editing.value = false
-        router.reload()
+            items: editItems.value.map((i) => ({
+                product_id: i.product_id,
+                quantity: i.quantity,
+            })),
+        });
+        toast.success('Order updated');
+        editing.value = false;
+        router.reload({ onSuccess: () => printRun.value++ });
     } catch (err: any) {
-        toast.error(err.response?.data?.message ?? err?.message ?? 'Save failed')
+        toast.error(
+            err.response?.data?.message ?? err?.message ?? 'Save failed',
+        );
     } finally {
-        saving.value = false
+        saving.value = false;
     }
-}
+};
 
 const reprintReceipt = async () => {
-    printing.value = true
+    printing.value = true;
+
     try {
-        await api.post('/api/v1/print-jobs', { order_id: props.order.id })
-        toast.success('Receipt sent to printer')
+        await api.post('/api/v1/print-jobs', { order_id: props.order.id });
+        toast.success('Receipt sent to printer');
+        printRun.value++;
     } catch (err: any) {
-        toast.error(err.response?.data?.message ?? err?.message ?? 'Print failed')
+        toast.error(
+            err.response?.data?.message ?? err?.message ?? 'Print failed',
+        );
     } finally {
-        printing.value = false
+        printing.value = false;
     }
-}
+};
 </script>
 
 <template>
     <Head :title="`Order #${order.id}`" />
 
     <div class="order-page">
-
-        <!-- ── Page heading ── -->
+        <!-- ── Heading ── -->
         <header class="order-heading">
-            <div class="heading-left">
-                <button class="back-btn" @click="goBack()" title="Back">
-                    <ArrowLeft :size="15" />
-                </button>
-                <div>
-                    <p class="eyebrow"><Flame :size="13" aria-hidden="true" /> BYPASS GRILL / ORDER DETAIL</p>
-                    <h1>Order <em>#{{ order.id }}</em></h1>
-                    <p class="heading-sub">
-                        {{ order.order_type_label }}
-                        <template v-if="order.table_number"> · Table {{ order.table_number }}</template>
-                        <template v-if="order.created_by"> · by {{ order.created_by }}</template>
-                    </p>
-                </div>
+            <button class="back-btn" title="Back" @click="goBack()">
+                <ArrowLeft :size="16" />
+            </button>
+            <div class="heading-text">
+                <p class="eyebrow">Bypass Grill / Order detail</p>
+                <h1>
+                    Order <em>#{{ order.id }}</em>
+                </h1>
             </div>
             <div class="heading-actions">
                 <button v-if="!editing" class="action-ghost" @click="startEdit">
                     <Pencil :size="14" /> Edit
                 </button>
-                <button v-if="publicUrl" class="action-ghost" @click="showPublicUrl = true">
+                <button
+                    v-if="publicUrl"
+                    class="action-ghost"
+                    @click="showPublicUrl = true"
+                >
                     <Eye :size="14" /> Share
                 </button>
-                <button class="action-primary" :disabled="printing" @click="reprintReceipt">
-                    <Printer :size="14" /> {{ printing ? 'Printing…' : 'Reprint' }}
+                <button
+                    class="action-primary"
+                    :disabled="printing"
+                    @click="reprintReceipt"
+                >
+                    <Printer :size="14" />
+                    {{ printing ? 'Printing…' : 'Reprint' }}
                 </button>
             </div>
         </header>
 
-        <!-- ── Status bar ── -->
-        <section class="status-bar">
-            <div class="status-bar-left">
-                <span class="status-indicator" :class="`status-${order.status}`">
-                    <span class="status-dot" :class="['pending','preparing'].includes(order.status) ? 'dot-pulse' : ''" />
-                    {{ statusLabel[order.status] ?? order.status }}
-                </span>
-                <span class="pay-indicator" :class="`pay-${order.payment_status}`">
-                    {{ payLabel[order.payment_status] ?? order.payment_status }}
-                </span>
-                <span v-if="order.queue_number" class="queue-badge">Queue {{ order.queue_number }}</span>
-            </div>
-            <div class="status-bar-right">
-                <span class="placed-time">Placed {{ fmtDatetime(order.created_at) }}</span>
-            </div>
-        </section>
-
-        <!-- ── Metric cards ── -->
-        <section class="metric-row" aria-label="Order summary">
-            <article class="metric metric-featured">
-                <p>Order total</p>
-                <strong>{{ fmt(order.total_amount) }}</strong>
-                <span>
-                    <template v-if="order.discount_amount > 0">After −{{ fmt(order.discount_amount) }} discount</template>
-                    <template v-else>Including all items</template>
-                </span>
-            </article>
-            <article class="metric">
-                <p>Items</p>
-                <strong>{{ order.items.length }}</strong>
-                <span>{{ order.items.reduce((s,i) => s + i.quantity, 0) }} total quantity</span>
-            </article>
-            <article class="metric">
-                <p>Completed</p>
-                <strong>{{ order.completed_at ? fmtDatetime(order.completed_at).split(',')[0] : '—' }}</strong>
-                <span>{{ order.completed_at ? fmtDatetime(order.completed_at) : 'Not yet completed' }}</span>
-            </article>
-            <article class="metric" v-if="totalCost > 0">
-                <p>Gross profit</p>
-                <strong :class="grossProfit >= 0 ? 'profit-pos' : 'profit-neg'">{{ fmt(grossProfit) }}</strong>
-                <span>COGS {{ fmt(totalCost) }}</span>
-            </article>
-            <article class="metric" v-else>
-                <p>Payment method</p>
-                <strong>{{ order.payments.length ? order.payments[0].tender : '—' }}</strong>
-                <span>{{ order.payments.length }} payment{{ order.payments.length !== 1 ? 's' : '' }} recorded</span>
-            </article>
-        </section>
-
-        <div class="columns">
-            <div class="main-col">
-
-                <!-- ── Edit panel ── -->
-                <section v-if="editing" class="panel edit-panel">
-                    <div class="panel-heading">
+        <div class="layout">
+            <!-- ════════ Left: the receipt (or the editor) ════════ -->
+            <div class="receipt-col">
+                <!-- Edit mode -->
+                <section v-if="editing" class="paper edit-paper">
+                    <div class="paper-head">
                         <div>
-                            <p class="eyebrow"><Pencil :size="12" /> EDITING ORDER</p>
-                            <h2>Edit Order #{{ order.id }}</h2>
+                            <p class="mono-label">Editing</p>
+                            <h2>Order #{{ order.id }}</h2>
                         </div>
-                        <button class="icon-btn" @click="cancelEdit" title="Cancel edit"><X :size="16" /></button>
+                        <button
+                            class="icon-btn"
+                            title="Cancel edit"
+                            @click="cancelEdit"
+                        >
+                            <X :size="16" />
+                        </button>
                     </div>
 
                     <div class="edit-fields">
-                        <div class="field">
-                            <label>Notes</label>
-                            <textarea v-model="editNotes" rows="2" placeholder="Order notes…" />
-                        </div>
-                        <div class="field">
-                            <label>Date &amp; Time</label>
-                            <input v-model="editCreatedAt" type="datetime-local" />
-                        </div>
-                        <div class="field">
-                            <label>Discount (₱)</label>
-                            <input v-model.number="editDiscount" type="number" min="0" step="0.01" class="w-discount" />
+                        <label class="field">
+                            <span>Notes</span>
+                            <textarea
+                                v-model="editNotes"
+                                rows="2"
+                                placeholder="Order notes…"
+                            />
+                        </label>
+                        <div class="field-row">
+                            <label class="field">
+                                <span>Date &amp; time</span>
+                                <input
+                                    v-model="editCreatedAt"
+                                    type="datetime-local"
+                                />
+                            </label>
+                            <label class="field">
+                                <span>Discount (₱)</span>
+                                <input
+                                    v-model.number="editDiscount"
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                />
+                            </label>
                         </div>
                     </div>
 
-                    <p class="section-label">Items</p>
+                    <p class="mono-label">Items</p>
                     <div class="edit-items">
-                        <div v-for="(item, idx) in editItems" :key="item.product_id" class="edit-item-row">
+                        <div
+                            v-for="(item, idx) in editItems"
+                            :key="item.product_id"
+                            class="edit-item-row"
+                        >
                             <div class="edit-item-info">
-                                <span class="edit-item-name">{{ item.product_name }}</span>
-                                <span class="edit-item-price">{{ fmt(item.unit_price) }} each</span>
+                                <strong>{{ item.product_name }}</strong>
+                                <small>{{ fmt(item.unit_price) }} each</small>
                             </div>
                             <div class="qty-ctrl">
-                                <button @click="changeQty(idx, -1)"><Minus :size="12" /></button>
+                                <button
+                                    :aria-label="`Fewer ${item.product_name}`"
+                                    @click="changeQty(idx, -1)"
+                                >
+                                    <Minus :size="13" />
+                                </button>
                                 <span>{{ item.quantity }}</span>
-                                <button @click="changeQty(idx, 1)"><Plus :size="12" /></button>
+                                <button
+                                    :aria-label="`More ${item.product_name}`"
+                                    @click="changeQty(idx, 1)"
+                                >
+                                    <Plus :size="13" />
+                                </button>
                             </div>
-                            <span class="edit-item-total">{{ fmt(item.unit_price * item.quantity) }}</span>
-                            <button class="remove-btn" @click="removeItem(idx)" title="Remove"><Trash2 :size="14" /></button>
+                            <span class="edit-item-total">{{
+                                fmt(item.unit_price * item.quantity)
+                            }}</span>
+                            <button
+                                class="remove-btn"
+                                title="Remove"
+                                @click="removeItem(idx)"
+                            >
+                                <Trash2 :size="15" />
+                            </button>
                         </div>
-                        <div v-if="editItems.length === 0" class="edit-empty">No items. Add a product below.</div>
+                        <div v-if="editItems.length === 0" class="edit-empty">
+                            No items. Add a product below.
+                        </div>
                     </div>
 
-                    <p class="section-label" style="margin-top: 18px;">Add Product</p>
+                    <p class="mono-label" style="margin-top: 18px">
+                        Add product
+                    </p>
                     <div class="search-wrap">
                         <Search :size="14" class="search-icon" />
                         <input
                             v-model="productSearch"
-                            @focus="showDropdown = true"
-                            @blur="setTimeout(() => showDropdown = false, 150)"
                             placeholder="Search product name…"
                             class="search-input"
+                            @focus="showDropdown = true"
+                            @blur="hideDropdownSoon"
                         />
-                        <div v-if="showDropdown && filteredProducts.length" class="search-dropdown">
-                            <button v-for="p in filteredProducts" :key="p.id"
-                                @mousedown.prevent="addProduct(p)" class="search-row">
+                        <div
+                            v-if="showDropdown && filteredProducts.length"
+                            class="search-dropdown"
+                        >
+                            <button
+                                v-for="p in filteredProducts"
+                                :key="p.id"
+                                class="search-row"
+                                @mousedown.prevent="addProduct(p)"
+                            >
                                 <span>{{ p.name }}</span>
                                 <span>{{ fmt(p.price) }}</span>
                             </button>
                         </div>
                     </div>
 
-                    <div class="edit-total-row">
-                        <span>Estimated Total</span>
+                    <div class="rule" />
+                    <div class="grand-total">
+                        <span>New total</span>
                         <strong>{{ fmt(editTotal) }}</strong>
                     </div>
 
                     <div class="edit-actions">
-                        <button class="action-primary" :disabled="saving || editItems.length === 0" @click="saveEdit">
-                            <Check :size="14" /> {{ saving ? 'Saving…' : 'Save Changes' }}
+                        <button
+                            class="action-primary"
+                            :disabled="saving || editItems.length === 0"
+                            @click="saveEdit"
+                        >
+                            <Check :size="14" />
+                            {{ saving ? 'Saving…' : 'Save changes' }}
                         </button>
-                        <button class="action-ghost" @click="cancelEdit">Cancel</button>
+                        <button class="action-ghost" @click="cancelEdit">
+                            Cancel
+                        </button>
                     </div>
                 </section>
 
-                <!-- ── Items panel ── -->
-                <section v-else class="panel">
-                    <div class="panel-heading">
-                        <div>
-                            <p class="eyebrow"><Package :size="12" /> ORDER ITEMS</p>
-                            <h2>Items <span class="count-badge">{{ order.items.reduce((s,i) => s+i.quantity, 0) }} qty</span></h2>
-                        </div>
-                    </div>
+                <!-- Receipt -->
+                <div v-else class="printer">
+                    <div class="printer-slot" aria-hidden="true" />
+                    <article
+                        :key="printRun"
+                        class="paper receipt"
+                        aria-label="Receipt"
+                    >
+                        <span
+                            class="stamp"
+                            :class="`stamp-${cancelled ? 'cancelled' : order.payment_status}`"
+                            aria-hidden="true"
+                        >
+                            {{
+                                cancelled
+                                    ? 'Cancelled'
+                                    : (payLabel[order.payment_status] ??
+                                      order.payment_status)
+                            }}
+                        </span>
 
-                    <!-- Mobile list -->
-                    <div class="items-mobile">
-                        <div v-for="item in order.items" :key="item.id" class="item-mobile-row">
-                            <div class="item-mobile-top">
-                                <div>
-                                    <strong>{{ item.product_name }}</strong>
-                                    <small v-if="item.category_name">{{ item.category_name }}</small>
+                        <div class="receipt-top">
+                            <p class="store">BYPASS GRILL</p>
+                            <p class="store-sub">Official order slip</p>
+                        </div>
+
+                        <button
+                            class="order-no"
+                            title="Copy order number"
+                            @click="copyOrderNumber"
+                        >
+                            <span class="mono-label">Order no.</span>
+                            <strong>#{{ order.id }}</strong>
+                            <Copy :size="12" class="copy-hint" />
+                        </button>
+
+                        <div v-if="order.queue_number" class="queue">
+                            <span>Queue</span>
+                            <strong>{{ order.queue_number }}</strong>
+                        </div>
+
+                        <dl class="meta">
+                            <div>
+                                <dt>Date</dt>
+                                <dd>{{ fmtDate(order.created_at) }}</dd>
+                            </div>
+                            <div>
+                                <dt>Time</dt>
+                                <dd>{{ fmtTime(order.created_at) }}</dd>
+                            </div>
+                            <div>
+                                <dt>Type</dt>
+                                <dd>{{ order.order_type_label }}</dd>
+                            </div>
+                            <div v-if="order.table_number">
+                                <dt>Table</dt>
+                                <dd>{{ order.table_number }}</dd>
+                            </div>
+                            <div v-if="order.created_by">
+                                <dt>Cashier</dt>
+                                <dd>{{ order.created_by }}</dd>
+                            </div>
+                        </dl>
+
+                        <div class="rule" />
+
+                        <div class="lines-head">
+                            <span
+                                >{{ qtyTotal }} item{{
+                                    qtyTotal === 1 ? '' : 's'
+                                }}</span
+                            >
+                            <button class="mini-link" @click="toggleAll">
+                                {{
+                                    allOpen ? 'Collapse all' : 'Tap for details'
+                                }}
+                            </button>
+                        </div>
+
+                        <ul class="lines">
+                            <li
+                                v-for="(item, i) in order.items"
+                                :key="item.id"
+                                class="line"
+                                :class="{ open: openItems.has(item.id) }"
+                                :style="{ '--i': i }"
+                            >
+                                <button
+                                    class="line-main"
+                                    :aria-expanded="openItems.has(item.id)"
+                                    @click="toggleItem(item.id)"
+                                >
+                                    <span class="line-qty"
+                                        >{{ item.quantity }}×</span
+                                    >
+                                    <span class="line-name">
+                                        {{ item.product_name }}
+                                        <span
+                                            v-if="
+                                                item.modifiers.length ||
+                                                item.special_instructions
+                                            "
+                                            class="line-flag"
+                                            >•</span
+                                        >
+                                    </span>
+                                    <span class="line-amt">{{
+                                        fmt(item.subtotal)
+                                    }}</span>
+                                    <ChevronDown
+                                        :size="13"
+                                        class="line-caret"
+                                    />
+                                </button>
+                                <div
+                                    v-for="m in item.modifiers"
+                                    :key="m.name"
+                                    class="line-mod"
+                                >
+                                    <span>+ {{ m.name }}</span>
+                                    <span>{{
+                                        m.price ? fmt(m.price) : ''
+                                    }}</span>
                                 </div>
-                                <strong class="item-subtotal">{{ fmt(item.subtotal) }}</strong>
-                            </div>
-                            <div class="item-mobile-meta">
-                                <span class="qty-pill">× {{ item.quantity }}</span>
-                                <span>@ {{ fmt(item.unit_price) }}</span>
-                                <span v-if="item.unit_cost > 0" class="cost-note">cost {{ fmt(item.cost_subtotal) }}</span>
-                            </div>
-                            <div v-if="item.modifiers.length" class="mod-tags">
-                                <span v-for="m in item.modifiers" :key="m.name" class="mod-tag">+{{ m.name }} ({{ fmt(m.price) }})</span>
-                            </div>
-                            <p v-if="item.special_instructions" class="item-note">"{{ item.special_instructions }}"</p>
-                        </div>
-                    </div>
-
-                    <!-- Desktop table -->
-                    <div class="table-scroll">
-                        <table>
-                            <thead>
-                                <tr>
-                                    <th>Product</th>
-                                    <th class="col-center">Qty</th>
-                                    <th class="col-right">Unit Price</th>
-                                    <th class="col-right">Subtotal</th>
-                                    <th class="col-right">Cost</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr v-for="item in order.items" :key="item.id">
-                                    <td>
-                                        <strong>{{ item.product_name }}</strong>
-                                        <small v-if="item.category_name">{{ item.category_name }}</small>
-                                        <div v-if="item.modifiers.length" class="mod-tags" style="margin-top:5px;">
-                                            <span v-for="m in item.modifiers" :key="m.name" class="mod-tag">+{{ m.name }} ({{ fmt(m.price) }})</span>
+                                <div class="line-detail">
+                                    <div class="line-detail-inner">
+                                        <div>
+                                            <span>Unit price</span>
+                                            <span>{{
+                                                fmt(item.unit_price)
+                                            }}</span>
                                         </div>
-                                        <p v-if="item.special_instructions" class="item-note">"{{ item.special_instructions }}"</p>
-                                    </td>
-                                    <td class="col-center"><span class="qty-pill">× {{ item.quantity }}</span></td>
-                                    <td class="col-right muted">{{ fmt(item.unit_price) }}</td>
-                                    <td class="col-right accent-bold">{{ fmt(item.subtotal) }}</td>
-                                    <td class="col-right muted">{{ item.unit_cost > 0 ? fmt(item.cost_subtotal) : '—' }}</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
+                                        <div v-if="item.category_name">
+                                            <span>Category</span>
+                                            <span>{{
+                                                item.category_name
+                                            }}</span>
+                                        </div>
+                                        <div v-if="item.unit_cost > 0">
+                                            <span>Cost</span>
+                                            <span>{{
+                                                fmt(item.cost_subtotal)
+                                            }}</span>
+                                        </div>
+                                        <div v-if="item.unit_cost > 0">
+                                            <span>Item profit</span>
+                                            <span
+                                                :class="
+                                                    item.subtotal -
+                                                        item.cost_subtotal >=
+                                                    0
+                                                        ? 'pos'
+                                                        : 'neg'
+                                                "
+                                                >{{
+                                                    fmt(
+                                                        item.subtotal -
+                                                            item.cost_subtotal,
+                                                    )
+                                                }}</span
+                                            >
+                                        </div>
+                                        <p
+                                            v-if="item.special_instructions"
+                                            class="line-note"
+                                        >
+                                            “{{ item.special_instructions }}”
+                                        </p>
+                                    </div>
+                                </div>
+                            </li>
+                        </ul>
 
-                <!-- ── Notes ── -->
-                <section v-if="order.notes" class="panel">
-                    <p class="eyebrow" style="margin-bottom:12px;"><Package :size="12" /> ORDER NOTES</p>
-                    <p class="notes-text">{{ order.notes }}</p>
-                </section>
+                        <div class="rule" />
 
+                        <dl class="sums">
+                            <div>
+                                <dt>Subtotal</dt>
+                                <dd>{{ fmt(order.subtotal) }}</dd>
+                            </div>
+                            <div v-if="order.discount_amount > 0" class="disc">
+                                <dt>Discount</dt>
+                                <dd>−{{ fmt(order.discount_amount) }}</dd>
+                            </div>
+                            <div v-if="order.tax_amount > 0">
+                                <dt>Tax</dt>
+                                <dd>{{ fmt(order.tax_amount) }}</dd>
+                            </div>
+                        </dl>
+
+                        <div class="grand-total">
+                            <span>Total</span>
+                            <strong>{{ fmt(order.total_amount) }}</strong>
+                        </div>
+
+                        <div class="rule" />
+
+                        <dl class="sums tenders">
+                            <div v-for="p in order.payments" :key="p.id">
+                                <dt>
+                                    {{ p.tender }}
+                                    <small v-if="p.reference"
+                                        >Ref {{ p.reference }}</small
+                                    >
+                                    <small
+                                        v-if="
+                                            p.status !== 'completed' &&
+                                            p.status !== 'paid'
+                                        "
+                                        class="tender-status"
+                                        >{{ p.status }}</small
+                                    >
+                                </dt>
+                                <dd>{{ fmt(p.amount) }}</dd>
+                            </div>
+                            <div
+                                v-if="!order.payments.length"
+                                class="muted-row"
+                            >
+                                <dt>No payment recorded</dt>
+                                <dd>—</dd>
+                            </div>
+                            <div v-if="balance > 0.009" class="due">
+                                <dt>Balance due</dt>
+                                <dd>{{ fmt(balance) }}</dd>
+                            </div>
+                            <div v-else-if="balance < -0.009">
+                                <dt>Change</dt>
+                                <dd>{{ fmt(-balance) }}</dd>
+                            </div>
+                        </dl>
+
+                        <template v-if="order.notes">
+                            <div class="rule" />
+                            <p class="mono-label">Notes</p>
+                            <p class="receipt-notes">{{ order.notes }}</p>
+                        </template>
+
+                        <div class="rule" />
+
+                        <div class="barcode" aria-hidden="true">
+                            <span
+                                v-for="(b, i) in barcode"
+                                :key="i"
+                                :style="{
+                                    width: `${b.w}px`,
+                                    marginRight: `${b.gap}px`,
+                                }"
+                            />
+                        </div>
+                        <p class="thanks">Thank you, see you again!</p>
+                        <p class="fine">{{ fmtDatetime(order.created_at) }}</p>
+                    </article>
+                </div>
             </div>
 
-            <aside class="side-col">
+            <!-- ════════ Right: ticket stubs (swipe deck on phones) ════════ -->
+            <aside class="stubs-col">
+                <div ref="deck" class="deck" @scroll.passive="onDeckScroll">
+                    <!-- Status -->
+                    <section class="stub">
+                        <header class="stub-head">
+                            <p class="mono-label">Kitchen status</p>
+                            <h3 :class="`txt-${order.status}`">
+                                <span
+                                    class="dot"
+                                    :class="{
+                                        pulse: [
+                                            'pending',
+                                            'preparing',
+                                        ].includes(order.status),
+                                    }"
+                                />
+                                {{ statusLabel[order.status] ?? order.status }}
+                            </h3>
+                        </header>
+                        <div class="stub-body">
+                            <p v-if="cancelled" class="stub-copy">
+                                This order was cancelled.
+                            </p>
+                            <ol v-else class="track">
+                                <li
+                                    v-for="(s, i) in steps"
+                                    :key="s"
+                                    :class="{
+                                        done: i < stepIndex,
+                                        now: i === stepIndex,
+                                    }"
+                                >
+                                    <span class="track-dot">
+                                        <Check
+                                            v-if="
+                                                i < stepIndex ||
+                                                (i === stepIndex &&
+                                                    s === 'completed')
+                                            "
+                                            :size="11"
+                                        />
+                                    </span>
+                                    <span>{{ statusLabel[s] }}</span>
+                                </li>
+                            </ol>
+                            <dl class="stub-list">
+                                <div>
+                                    <dt>Placed</dt>
+                                    <dd>{{ fmtDatetime(order.created_at) }}</dd>
+                                </div>
+                                <div v-if="order.completed_at">
+                                    <dt>Completed</dt>
+                                    <dd>
+                                        {{ fmtDatetime(order.completed_at) }}
+                                    </dd>
+                                </div>
+                                <div v-if="turnaround">
+                                    <dt>Turnaround</dt>
+                                    <dd>{{ turnaround }}</dd>
+                                </div>
+                            </dl>
+                        </div>
+                    </section>
 
-                <!-- ── Customer ── -->
-                <section v-if="order.customer_name || order.table_number || order.customer_contact || order.customer_address" class="panel">
-                    <div class="panel-heading">
-                        <div>
-                            <p class="eyebrow"><User :size="12" /> CUSTOMER</p>
-                            <h2>{{ order.customer_name ?? 'Walk-in' }}</h2>
-                        </div>
-                    </div>
-                    <dl class="summary-list">
-                        <div v-if="order.table_number">
-                            <dt>Table</dt>
-                            <dd>{{ order.table_number }}</dd>
-                        </div>
-                        <div v-if="order.customer_contact">
-                            <dt>Contact</dt>
-                            <dd>{{ order.customer_contact }}</dd>
-                        </div>
-                        <div v-if="order.customer_address">
-                            <dt><MapPin :size="11" /> Address</dt>
-                            <dd>{{ order.customer_address }}</dd>
-                        </div>
-                    </dl>
-                </section>
-
-                <!-- ── Timeline ── -->
-                <section class="panel">
-                    <div class="panel-heading">
-                        <div>
-                            <p class="eyebrow"><Clock :size="12" /> TIMELINE</p>
-                            <h2>Key times</h2>
-                        </div>
-                    </div>
-                    <dl class="summary-list">
-                        <div>
-                            <dt>Placed</dt>
-                            <dd>{{ fmtDatetime(order.created_at) }}</dd>
-                        </div>
-                        <div>
-                            <dt>Completed</dt>
-                            <dd>{{ fmtDatetime(order.completed_at) }}</dd>
-                        </div>
-                        <div v-if="order.created_by">
-                            <dt>Cashier</dt>
-                            <dd>{{ order.created_by }}</dd>
-                        </div>
-                    </dl>
-                </section>
-
-                <!-- ── Totals ── -->
-                <section class="panel">
-                    <div class="panel-heading">
-                        <div>
-                            <p class="eyebrow"><Receipt :size="12" /> TOTALS</p>
-                            <h2>Bill breakdown</h2>
-                        </div>
-                    </div>
-                    <dl class="summary-list">
-                        <div>
-                            <dt>Subtotal</dt>
-                            <dd>{{ fmt(order.subtotal) }}</dd>
-                        </div>
-                        <div v-if="order.discount_amount > 0" class="row-discount">
-                            <dt>Discount</dt>
-                            <dd>−{{ fmt(order.discount_amount) }}</dd>
-                        </div>
-                        <div v-if="order.tax_amount > 0">
-                            <dt>Tax</dt>
-                            <dd>{{ fmt(order.tax_amount) }}</dd>
-                        </div>
-                        <div class="summary-total">
-                            <dt>Total</dt>
-                            <dd>{{ fmt(order.total_amount) }}</dd>
-                        </div>
-                        <template v-if="totalCost > 0">
-                            <div>
-                                <dt>COGS</dt>
-                                <dd class="muted">−{{ fmt(totalCost) }}</dd>
+                    <!-- Payment -->
+                    <section class="stub">
+                        <header class="stub-head">
+                            <p class="mono-label">Payment</p>
+                            <h3 :class="`pay-${order.payment_status}`">
+                                {{
+                                    payLabel[order.payment_status] ??
+                                    order.payment_status
+                                }}
+                            </h3>
+                        </header>
+                        <div class="stub-body">
+                            <div class="big-figure">
+                                <span>Paid</span>
+                                <strong>{{ fmt(paidTotal) }}</strong>
+                                <small>of {{ fmt(order.total_amount) }}</small>
                             </div>
-                            <div class="summary-total">
-                                <dt>Gross Profit</dt>
-                                <dd :class="grossProfit >= 0 ? 'profit-pos' : 'profit-neg'">{{ fmt(grossProfit) }}</dd>
+                            <div class="meter" aria-hidden="true">
+                                <span
+                                    :style="{
+                                        width: `${Math.min(100, order.total_amount > 0 ? (paidTotal / order.total_amount) * 100 : 0)}%`,
+                                    }"
+                                />
                             </div>
-                        </template>
-                    </dl>
-                </section>
-
-                <!-- ── Payments ── -->
-                <section class="panel">
-                    <div class="panel-heading">
-                        <div>
-                            <p class="eyebrow"><CreditCard :size="12" /> PAYMENTS</p>
-                            <h2>Tender records</h2>
+                            <dl class="stub-list">
+                                <div v-for="p in order.payments" :key="p.id">
+                                    <dt>
+                                        {{ p.tender }}
+                                        <small>{{
+                                            fmtTime(p.created_at)
+                                        }}</small>
+                                    </dt>
+                                    <dd>{{ fmt(p.amount) }}</dd>
+                                </div>
+                                <div v-if="!order.payments.length">
+                                    <dt>No tender yet</dt>
+                                    <dd>—</dd>
+                                </div>
+                            </dl>
                         </div>
-                    </div>
-                    <div v-if="order.payments.length === 0" class="empty-note">No payments recorded.</div>
-                    <dl v-else class="summary-list">
-                        <div v-for="p in order.payments" :key="p.id" class="payment-row">
-                            <dt>
-                                <strong>{{ p.tender }}</strong>
-                                <small v-if="p.reference">Ref: {{ p.reference }}</small>
-                                <small>{{ fmtDatetime(p.created_at) }}</small>
-                            </dt>
-                            <dd>
-                                <span class="pay-amount">{{ fmt(p.amount) }}</span>
-                                <small :class="`pay-${p.status}`">{{ p.status }}</small>
-                            </dd>
+                    </section>
+
+                    <!-- Customer -->
+                    <section v-if="hasCustomer" class="stub">
+                        <header class="stub-head">
+                            <p class="mono-label">Customer</p>
+                            <h3>{{ order.customer_name ?? 'Walk-in' }}</h3>
+                        </header>
+                        <div class="stub-body">
+                            <dl class="stub-list">
+                                <div>
+                                    <dt>Order type</dt>
+                                    <dd>{{ order.order_type_label }}</dd>
+                                </div>
+                                <div v-if="order.table_number">
+                                    <dt>Table</dt>
+                                    <dd>{{ order.table_number }}</dd>
+                                </div>
+                                <div v-if="order.customer_contact">
+                                    <dt>Contact</dt>
+                                    <dd>
+                                        <a
+                                            :href="`tel:${order.customer_contact}`"
+                                            >{{ order.customer_contact }}</a
+                                        >
+                                    </dd>
+                                </div>
+                                <div
+                                    v-if="order.customer_address"
+                                    class="stack"
+                                >
+                                    <dt>Address</dt>
+                                    <dd>{{ order.customer_address }}</dd>
+                                </div>
+                            </dl>
                         </div>
-                    </dl>
-                </section>
+                    </section>
 
-                <!-- ── Share link ── -->
-                <section v-if="publicUrl" class="panel share-panel">
-                    <p class="eyebrow"><Eye :size="12" /> PUBLIC LINK</p>
-                    <h2>Customer tracking</h2>
-                    <p class="panel-copy">Share this URL so the customer can track their order status in real time.</p>
-                    <button class="text-link" @click="showPublicUrl = true">
-                        Open share dialog <ArrowUpRight :size="14" />
-                    </button>
-                </section>
+                    <!-- Profit -->
+                    <section v-if="totalCost > 0" class="stub stub-dark">
+                        <header class="stub-head">
+                            <p class="mono-label">Internal · not printed</p>
+                            <h3>Gross profit</h3>
+                        </header>
+                        <div class="stub-body">
+                            <div class="big-figure">
+                                <span>Profit</span>
+                                <strong
+                                    :class="grossProfit >= 0 ? 'pos' : 'neg'"
+                                    >{{ fmt(grossProfit) }}</strong
+                                >
+                                <small>{{ margin }}% margin</small>
+                            </div>
+                            <dl class="stub-list">
+                                <div>
+                                    <dt>Sales</dt>
+                                    <dd>{{ fmt(order.total_amount) }}</dd>
+                                </div>
+                                <div>
+                                    <dt>Cost of goods</dt>
+                                    <dd>−{{ fmt(totalCost) }}</dd>
+                                </div>
+                            </dl>
+                        </div>
+                    </section>
 
+                    <!-- Share -->
+                    <section v-if="publicUrl" class="stub stub-share">
+                        <header class="stub-head">
+                            <p class="mono-label">Customer tracking</p>
+                            <h3>Share live status</h3>
+                        </header>
+                        <div class="stub-body">
+                            <p class="stub-copy">
+                                The customer can follow this order from their
+                                phone.
+                            </p>
+                            <button
+                                class="action-ghost"
+                                @click="showPublicUrl = true"
+                            >
+                                <Eye :size="14" /> Get the link
+                            </button>
+                        </div>
+                    </section>
+                </div>
+
+                <div class="deck-dots" role="tablist" aria-label="Cards">
+                    <button
+                        v-for="i in stubCount"
+                        :key="i"
+                        role="tab"
+                        :aria-selected="deckIndex === i - 1"
+                        :aria-label="`Card ${i}`"
+                        :class="{ on: deckIndex === i - 1 }"
+                        @click="goToStub(i - 1)"
+                    />
+                </div>
             </aside>
         </div>
 
-        <footer class="order-footer">
-            <span>BYPASS GRILL · ORDER #{{ order.id }}</span>
-            <span>{{ order.order_type_label }} · {{ statusLabel[order.status] ?? order.status }}</span>
-        </footer>
-
+        <!-- ── Phone action bar ── -->
+        <nav v-if="!editing" class="action-bar" aria-label="Order actions">
+            <button @click="startEdit">
+                <Pencil :size="17" /><span>Edit</span>
+            </button>
+            <button v-if="publicUrl" @click="showPublicUrl = true">
+                <Eye :size="17" /><span>Share</span>
+            </button>
+            <button
+                class="bar-primary"
+                :disabled="printing"
+                @click="reprintReceipt"
+            >
+                <Printer :size="17" /><span>{{
+                    printing ? 'Printing…' : 'Reprint'
+                }}</span>
+            </button>
+        </nav>
     </div>
 
     <!-- ── Public URL modal ── -->
     <Teleport to="body">
         <Transition name="fade">
-            <div v-if="showPublicUrl" class="modal-backdrop order-page" @click.self="showPublicUrl = false">
+            <div
+                v-if="showPublicUrl"
+                class="modal-backdrop"
+                @click.self="showPublicUrl = false"
+            >
                 <div class="modal-panel">
                     <header class="modal-header">
                         <div>
-                            <p class="eyebrow"><Eye :size="12" /> PUBLIC ORDER URL</p>
+                            <p class="mono-label">Public order URL</p>
                             <h2>Share with customer</h2>
                         </div>
-                        <button class="icon-btn" @click="showPublicUrl = false"><X :size="16" /></button>
+                        <button class="icon-btn" @click="showPublicUrl = false">
+                            <X :size="16" />
+                        </button>
                     </header>
-                    <p class="panel-copy">The customer can track their order status using this link.</p>
+                    <p class="stub-copy">
+                        The customer can track their order status using this
+                        link.
+                    </p>
                     <div class="url-box">{{ publicUrl }}</div>
                     <div class="modal-actions">
-                        <button @click="copyPublicUrl"
-                            :class="['action-primary', urlCopied ? 'action-success' : '']">
-                            <Check v-if="urlCopied" :size="14" /><Copy v-else :size="14" />
+                        <button
+                            :class="[
+                                'action-primary',
+                                urlCopied ? 'action-success' : '',
+                            ]"
+                            @click="copyPublicUrl"
+                        >
+                            <Check v-if="urlCopied" :size="14" /><Copy
+                                v-else
+                                :size="14"
+                            />
                             {{ urlCopied ? 'Copied!' : 'Copy link' }}
                         </button>
-                        <a :href="publicUrl!" target="_blank" class="action-ghost">
+                        <a
+                            :href="publicUrl!"
+                            target="_blank"
+                            class="action-ghost"
+                        >
                             <Eye :size="14" /> Open
                         </a>
                     </div>
@@ -564,467 +1154,995 @@ const reprintReceipt = async () => {
 </template>
 
 <style scoped>
-/* ── Base ── */
+.order-page,
+.modal-backdrop {
+    --bg: #f6f2e9;
+    --ink: #24231e;
+    --muted: #68665f;
+    --soft: #8a857a;
+    --line: #ded7cb;
+    --paper: #fffdf7;
+    --accent: #ad3b19;
+    --accent-strong: #c3441c;
+    --good: #376229;
+    --bad: #a03015;
+    --mono:
+        ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Courier New',
+        monospace;
+}
 .order-page {
-    background: #f6f2e9;
-    color: #24231e;
+    background: var(--bg);
+    color: var(--ink);
     min-height: 100%;
-    padding: 30px clamp(16px, 3vw, 40px);
+    padding: 28px clamp(16px, 3vw, 40px) 40px;
     font-family: Arial, Helvetica, sans-serif;
     color-scheme: light;
     max-width: 1100px;
 }
 
-/* ── Header ── */
+/* ── Heading ── */
 .order-heading {
     display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 20px;
-    margin-bottom: 20px;
-    flex-wrap: wrap;
-}
-.heading-left {
-    display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 14px;
+    margin-bottom: 26px;
+}
+.heading-text {
+    flex: 1;
+    min-width: 0;
 }
 .back-btn {
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 38px;
     border: 1px solid #d4cdbf;
-    border-radius: 4px;
-    background: #fffcf6;
-    color: #24231e;
+    border-radius: 50%;
+    background: var(--paper);
+    color: var(--ink);
     flex-shrink: 0;
-    margin-top: 2px;
-    cursor: pointer;
 }
-.back-btn:hover { background: #efeadf; }
+.back-btn:hover {
+    background: #efeadf;
+}
 .eyebrow {
-    display: flex;
-    align-items: center;
-    gap: 6px;
     font-size: 9px;
     font-weight: 800;
     letter-spacing: 1.4px;
-    color: #ad3b19;
+    color: var(--accent);
     text-transform: uppercase;
 }
 .order-heading h1 {
-    font-size: clamp(26px, 3vw, 40px);
+    font-size: clamp(24px, 3vw, 38px);
     font-weight: 850;
-    letter-spacing: -1.5px;
+    letter-spacing: -1.2px;
     line-height: 1.1;
-    margin: 10px 0 6px;
+    margin-top: 6px;
 }
 .order-heading h1 em {
     font-family: Georgia, serif;
     font-weight: 400;
-    color: #ad3b19;
+    color: var(--accent);
     font-style: normal;
-}
-.heading-sub {
-    font-size: 12px;
-    color: #68665f;
-    line-height: 1.5;
 }
 .heading-actions {
     display: flex;
     gap: 9px;
-    align-items: center;
-    flex-wrap: wrap;
-    flex-shrink: 0;
-    padding-top: 4px;
 }
-.action-primary, .action-ghost {
+.action-primary,
+.action-ghost {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 7px;
-    border-radius: 4px;
-    font-size: 11px;
+    border-radius: 999px;
+    font-size: 12px;
     font-weight: 800;
-    padding: 10px 14px;
-    cursor: pointer;
+    padding: 10px 16px;
     white-space: nowrap;
+    text-decoration: none;
+    transition:
+        background 0.15s,
+        transform 0.1s;
+}
+.action-primary:active,
+.action-ghost:active {
+    transform: scale(0.97);
 }
 .action-primary {
-    background: #c3441c;
+    background: var(--accent-strong);
     color: #fff;
     border: none;
 }
-.action-primary:hover:not(:disabled) { background: #a73513; }
-.action-primary:disabled { opacity: 0.55; cursor: not-allowed; }
-.action-success { background: #376229 !important; }
+.action-primary:hover:not(:disabled) {
+    background: #a73513;
+}
+.action-primary:disabled {
+    opacity: 0.55;
+}
+.action-success {
+    background: var(--good) !important;
+}
 .action-ghost {
     border: 1px solid #d4cdbf;
-    background: #fffcf6;
-    color: #24231e;
-    text-decoration: none;
+    background: var(--paper);
+    color: var(--ink);
 }
-.action-ghost:hover { background: #efeadf; }
+.action-ghost:hover {
+    background: #efeadf;
+}
 .icon-btn {
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     border-radius: 50%;
     border: none;
     background: transparent;
-    color: #68665f;
-    cursor: pointer;
+    color: var(--muted);
 }
-.icon-btn:hover { background: #efeadf; color: #24231e; }
+.icon-btn:hover {
+    background: #efeadf;
+    color: var(--ink);
+}
 
-/* ── Status bar ── */
-.status-bar {
+/* ── Layout ── */
+.layout {
+    display: grid;
+    grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
+    gap: 32px;
+    align-items: start;
+}
+
+/* ── Paper (shared by the receipt and the editor) ── */
+.mono-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1.6px;
+    text-transform: uppercase;
+    color: var(--soft);
+}
+.paper {
+    position: relative;
+    background: var(--paper);
+    padding: 26px 24px 30px;
+    font-family: var(--mono);
+    font-size: 13px;
+    /* Faint thermal-paper grain */
+    background-image: repeating-linear-gradient(
+        0deg,
+        transparent 0 3px,
+        #24231e05 3px 4px
+    );
+}
+.rule {
+    border-top: 1.5px dashed #cfc7b8;
+    margin: 16px 0;
+}
+
+/* Printer slot + paper "printing" out of it */
+.printer {
+    position: relative;
+    filter: drop-shadow(0 14px 22px #24231e1f) drop-shadow(0 2px 3px #24231e14);
+}
+.printer-slot {
+    position: relative;
+    z-index: 2;
+    height: 14px;
+    margin: 0 -8px;
+    border-radius: 8px;
+    background: linear-gradient(#3a3832, #24231e);
+    box-shadow: inset 0 -3px 0 #0006;
+}
+.receipt {
+    margin: -6px 6px 0;
+    padding-top: 30px;
+    animation: print-out 1.1s cubic-bezier(0.25, 0.8, 0.3, 1) both;
+}
+/* Torn, scalloped bottom edge */
+.receipt::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -9px;
+    height: 10px;
+    background: radial-gradient(
+            circle at 50% 100%,
+            transparent 5px,
+            var(--paper) 5.5px
+        )
+        0 0 / 12px 10px repeat-x;
+}
+@keyframes print-out {
+    from {
+        clip-path: inset(0 -20px 100% -20px);
+        transform: translateY(-36px);
+    }
+    to {
+        clip-path: inset(0 -20px -20px -20px);
+        transform: translateY(0);
+    }
+}
+
+.receipt-top {
+    text-align: center;
+}
+.store {
+    font-size: 17px;
+    font-weight: 800;
+    letter-spacing: 4px;
+}
+.store-sub {
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    color: var(--soft);
+    text-transform: uppercase;
+    margin-top: 4px;
+}
+.order-no {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: 100%;
+    margin: 18px 0 6px;
+    padding: 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    font-family: var(--mono);
+    color: var(--ink);
+}
+.order-no:hover {
+    background: #f4eee2;
+}
+.order-no strong {
+    font-size: 30px;
+    letter-spacing: 1px;
+}
+.copy-hint {
+    position: absolute;
+    right: 10px;
+    top: 10px;
+    color: var(--soft);
+    opacity: 0;
+    transition: opacity 0.15s;
+}
+.order-no:hover .copy-hint,
+.order-no:focus-visible .copy-hint {
+    opacity: 1;
+}
+.queue {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    gap: 10px;
+    margin: 0 auto 12px;
+    width: fit-content;
+    padding: 6px 16px;
+    border: 2px solid var(--ink);
+    border-radius: 4px;
+}
+.queue span {
+    font-size: 10px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+}
+.queue strong {
+    font-size: 22px;
+}
+.meta {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 16px;
+    margin-top: 10px;
+}
+.meta div {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+}
+.meta dt {
+    color: var(--soft);
+}
+.meta dd {
+    font-weight: 700;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+
+/* Status stamp */
+.stamp {
+    position: absolute;
+    top: 70px;
+    right: 14px;
+    z-index: 3;
+    padding: 5px 12px;
+    border: 3px double currentColor;
+    border-radius: 6px;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 15px;
+    font-weight: 900;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    transform: rotate(-14deg);
+    opacity: 0.8;
+    mix-blend-mode: multiply;
+    pointer-events: none;
+    animation: stamp 0.45s 0.95s cubic-bezier(0.3, 1.6, 0.5, 1) both;
+}
+.stamp-paid {
+    color: var(--good);
+}
+.stamp-pending {
+    color: #b7791f;
+}
+.stamp-refunded {
+    color: #5b3d8a;
+}
+.stamp-voided,
+.stamp-cancelled {
+    color: var(--bad);
+}
+@keyframes stamp {
+    from {
+        opacity: 0;
+        transform: rotate(-14deg) scale(2.4);
+    }
+    to {
+        opacity: 0.8;
+        transform: rotate(-14deg) scale(1);
+    }
+}
+
+/* Item lines */
+.lines-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11px;
+    color: var(--soft);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    margin-bottom: 8px;
+}
+.mini-link {
+    border: none;
+    background: none;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--accent);
+    padding: 4px 0;
+}
+.lines {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.line {
+    border-radius: 6px;
+    animation: line-in 0.35s calc(0.55s + var(--i) * 0.06s) both;
+    transition: background 0.2s;
+}
+.line.open {
+    background: #f4eee2;
+}
+@keyframes line-in {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+}
+.line-main {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto 14px;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 6px;
+    border: none;
+    background: none;
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--ink);
+    text-align: left;
+}
+.line-qty {
+    font-weight: 800;
+    min-width: 26px;
+}
+.line-name {
+    overflow-wrap: anywhere;
+}
+.line-flag {
+    color: var(--accent);
+}
+.line-amt {
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+.line-caret {
+    color: var(--soft);
+    align-self: center;
+    transition: transform 0.2s;
+}
+.line.open .line-caret {
+    transform: rotate(180deg);
+}
+.line-mod {
+    display: flex;
+    justify-content: space-between;
+    padding: 0 28px 4px 40px;
+    font-size: 11px;
+    color: var(--muted);
+}
+.line-detail {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.25s ease;
+}
+.line.open .line-detail {
+    grid-template-rows: 1fr;
+}
+.line-detail-inner {
+    overflow: hidden;
+    padding: 0 28px 0 40px;
+    font-size: 11px;
+    color: var(--muted);
+}
+.line.open .line-detail-inner {
+    padding-bottom: 10px;
+}
+.line-detail-inner > div {
+    display: flex;
+    justify-content: space-between;
+    padding: 2px 0;
+}
+.line-note {
+    margin-top: 6px;
+    font-style: italic;
+    color: var(--ink);
+}
+
+/* Totals */
+.sums div {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3px 0;
+}
+.sums dt {
+    color: var(--muted);
+}
+.sums dd {
+    font-variant-numeric: tabular-nums;
+}
+.sums .disc dt,
+.sums .disc dd {
+    color: var(--bad);
+}
+.grand-total {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-top: 10px;
+    padding: 10px 0;
+    border-top: 2px solid var(--ink);
+    border-bottom: 2px solid var(--ink);
+}
+.grand-total span {
+    font-size: 14px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+}
+.grand-total strong {
+    font-size: 24px;
+    font-variant-numeric: tabular-nums;
+}
+.tenders dt {
+    color: var(--ink);
+}
+.tenders small {
+    display: block;
+    font-size: 10px;
+    color: var(--soft);
+}
+.tender-status {
+    text-transform: uppercase;
+    color: var(--bad) !important;
+}
+.tenders .due dt,
+.tenders .due dd {
+    color: var(--bad);
+    font-weight: 800;
+}
+.muted-row dt,
+.muted-row dd {
+    color: var(--soft) !important;
+}
+.receipt-notes {
+    margin-top: 6px;
+    line-height: 1.6;
+    white-space: pre-line;
+}
+.barcode {
+    display: flex;
+    justify-content: center;
+    height: 46px;
+    margin: 6px 0 10px;
+}
+.barcode span {
+    display: block;
+    height: 100%;
+    background: var(--ink);
+}
+.thanks {
+    text-align: center;
+    font-size: 12px;
+    font-weight: 700;
+}
+.fine {
+    text-align: center;
+    font-size: 10px;
+    color: var(--soft);
+    margin-top: 4px;
+}
+
+/* ── Ticket stubs ── */
+.stubs-col {
+    min-width: 0;
+}
+.deck {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+}
+.deck-dots {
+    display: none;
+}
+.stub {
+    --notch: 64px;
+    position: relative;
+    min-width: 0;
+    padding: 16px 18px 18px;
+    font-family: var(--mono);
+    font-size: 12px;
+    border-radius: 10px;
+    /* Paper with a half-circle notch bitten out of each side at the tear line */
+    background:
+        radial-gradient(
+                circle at 0 var(--notch),
+                transparent 9px,
+                var(--stub-bg, var(--paper)) 9.5px
+            )
+            left / 51% 100% no-repeat,
+        radial-gradient(
+                circle at 100% var(--notch),
+                transparent 9px,
+                var(--stub-bg, var(--paper)) 9.5px
+            )
+            right / 51% 100% no-repeat;
+    filter: drop-shadow(0 6px 12px #24231e14) drop-shadow(0 1px 1px #24231e1a);
+    transition: transform 0.2s;
+}
+.stub:hover {
+    transform: translateY(-2px);
+}
+.stub-head {
+    height: calc(var(--notch) - 16px);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+.stub-head h3 {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-    background: #24231e;
+    gap: 8px;
+    margin-top: 4px;
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 17px;
+    font-weight: 850;
+    letter-spacing: -0.3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.stub-body {
+    margin-top: 10px;
+    padding-top: 14px;
+    border-top: 1.5px dashed #cfc7b8;
+}
+.stub-dark {
+    --stub-bg: #24231e;
     color: #f6f2e9;
-    border-radius: 6px;
-    padding: 16px 20px;
-    margin-bottom: 20px;
 }
-.status-bar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.status-bar-right { font-size: 11px; color: #c3bfb3; white-space: nowrap; }
-.placed-time { font-size: 11px; color: #c3bfb3; }
-
-.status-indicator {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
+.stub-dark .mono-label {
+    color: #a7a294;
+}
+.stub-dark .stub-body {
+    border-top-color: #57544a;
+}
+.stub-dark .stub-list dt {
+    color: #a7a294;
+}
+.stub-dark .pos {
+    color: #8fd18f;
+}
+.stub-dark .neg {
+    color: #f29a8a;
+}
+.stub-share {
+    --stub-bg: #ebe8d3;
+}
+.stub-copy {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--muted);
+    margin-bottom: 12px;
+    font-family: Arial, Helvetica, sans-serif;
+}
+.stub-list div {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 0;
+}
+.stub-list .stack {
+    flex-direction: column;
+    gap: 2px;
+}
+.stub-list .stack dd {
+    text-align: left;
+}
+.stub-list dt {
+    color: var(--soft);
+}
+.stub-list dt small {
+    display: block;
+    font-size: 10px;
+}
+.stub-list dd {
+    font-weight: 700;
+    text-align: right;
+    overflow-wrap: anywhere;
+}
+.stub-list a {
+    color: inherit;
+}
+.big-figure {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-bottom: 10px;
+}
+.big-figure span {
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--soft);
+    width: 100%;
+}
+.big-figure strong {
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 26px;
+    letter-spacing: -0.8px;
+}
+.big-figure small {
     font-size: 11px;
-    font-weight: 800;
-    border-radius: 4px;
-    padding: 6px 10px;
+    color: var(--soft);
 }
-.status-dot {
-    width: 7px;
-    height: 7px;
+.meter {
+    height: 6px;
+    border-radius: 99px;
+    background: #ece5da;
+    overflow: hidden;
+    margin-bottom: 10px;
+}
+.meter span {
+    display: block;
+    height: 100%;
+    background: var(--good);
+    border-radius: inherit;
+    animation: grow 0.9s 0.4s ease-out both;
+    transform-origin: left;
+}
+@keyframes grow {
+    from {
+        transform: scaleX(0);
+    }
+}
+
+/* Status colours */
+.dot {
+    width: 9px;
+    height: 9px;
     border-radius: 50%;
     background: currentColor;
     flex-shrink: 0;
 }
-.dot-pulse { animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-
-.status-pending   { background: #7b581520; color: #f5c842; }
-.status-preparing { background: #9d401d20; color: #f99b6e; }
-.status-ready     { background: #37622920; color: #7bc87c; }
-.status-completed { background: #37622920; color: #7bc87c; }
-.status-cancelled { background: #9c302820; color: #f07070; }
-
-.pay-indicator {
-    font-size: 10px;
-    font-weight: 700;
-    border-radius: 3px;
-    padding: 4px 9px;
+.pulse {
+    animation: pulse 1.4s ease-in-out infinite;
 }
-.pay-paid     { background: #37622920; color: #7bc87c; }
-.pay-pending  { background: #7b581520; color: #f5c842; }
-.pay-refunded { background: #4a327020; color: #c4a0f8; }
-.pay-voided   { background: #9c302820; color: #f07070; }
-
-.queue-badge {
-    font-size: 10px;
-    font-weight: 800;
-    border: 1px solid #ffffff30;
-    border-radius: 20px;
-    padding: 3px 10px;
-    color: #f6f2e9;
+@keyframes pulse {
+    50% {
+        opacity: 0.3;
+    }
+}
+.txt-pending {
+    color: #b7791f;
+}
+.txt-preparing {
+    color: var(--accent-strong);
+}
+.txt-ready,
+.txt-completed,
+.pay-paid {
+    color: var(--good);
+}
+.txt-cancelled,
+.pay-voided {
+    color: var(--bad);
+}
+.pay-pending {
+    color: #b7791f;
+}
+.pay-refunded {
+    color: #5b3d8a;
+}
+.pos {
+    color: var(--good);
+}
+.neg {
+    color: var(--bad);
 }
 
-/* ── Metric cards ── */
-.metric-row {
+/* Progress track */
+.track {
+    list-style: none;
+    margin: 0 0 12px;
+    padding: 0;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 13px;
-    margin-bottom: 22px;
+    grid-template-columns: repeat(4, 1fr);
 }
-.metric {
-    background: #fffcf6;
-    border: 1px solid #ded7cb;
-    padding: 19px;
-    border-radius: 5px;
-}
-.metric-featured {
-    background: #f2e5d8;
-    border-color: #e4c4ab;
-}
-.metric p {
-    font-size: 10px;
-    font-weight: 700;
-    color: #68665f;
-    text-transform: uppercase;
+.track li {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    font-size: 9px;
     letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--soft);
+    text-align: center;
 }
-.metric strong {
-    display: block;
-    font-size: clamp(20px, 2.2vw, 30px);
-    letter-spacing: -0.8px;
-    line-height: 1.25;
-    margin: 10px 0 6px;
-    font-variant-numeric: tabular-nums;
-    overflow-wrap: anywhere;
+.track li::before {
+    content: '';
+    position: absolute;
+    top: 9px;
+    left: -50%;
+    right: 50%;
+    height: 2px;
+    background: #ded7cb;
 }
-.metric-featured strong { color: #ad3b19; }
-.metric > span {
-    font-size: 10px;
-    color: #777268;
-    line-height: 1.5;
+.track li:first-child::before {
+    display: none;
 }
-.profit-pos { color: #376229; }
-.profit-neg { color: #a03015; }
-
-/* ── Layout columns ── */
-.columns {
+.track li.done::before,
+.track li.now::before {
+    background: var(--good);
+}
+.track-dot {
+    position: relative;
+    z-index: 1;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 280px;
-    gap: 20px;
-    align-items: start;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    border: 2px solid #ded7cb;
+    background: var(--paper);
+    color: #fff;
 }
-.main-col, .side-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.track li.done .track-dot {
+    background: var(--good);
+    border-color: var(--good);
+}
+.track li.now .track-dot {
+    border-color: var(--good);
+    box-shadow: 0 0 0 4px #37622922;
+}
+.track li.now {
+    color: var(--ink);
+    font-weight: 800;
+}
 
-/* ── Panel ── */
-.panel {
-    background: #fffcf6;
-    border: 1px solid #ded7cb;
-    border-radius: 6px;
-    padding: 21px;
-    min-width: 0;
+/* ── Editor ── */
+.edit-paper {
+    border-radius: 10px;
+    box-shadow:
+        0 14px 22px #24231e1f,
+        0 0 0 2px var(--accent-strong);
+    font-family: Arial, Helvetica, sans-serif;
 }
-.panel-heading {
+.paper-head {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
+    margin-bottom: 16px;
+}
+.paper-head h2 {
+    font-size: 19px;
+    font-weight: 850;
+    margin-top: 4px;
+}
+.edit-fields {
+    display: grid;
     gap: 12px;
     margin-bottom: 18px;
 }
-.panel-heading .eyebrow { margin-bottom: 6px; }
-.panel h2 {
-    font-size: 17px;
-    font-weight: 800;
-    letter-spacing: -0.4px;
-}
-.count-badge {
-    display: inline-block;
-    margin-left: 8px;
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0;
-    background: #f2e5d8;
-    color: #ad3b19;
-    padding: 3px 8px;
-    border-radius: 20px;
-    vertical-align: middle;
-}
-.text-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11px;
-    font-weight: 700;
-    color: #ad3b19;
-    background: none;
-    border: none;
-    cursor: pointer;
-    padding: 0;
-}
-.text-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.empty-note { font-size: 12px; color: #777268; padding: 8px 0; }
-.panel-copy { font-size: 11px; line-height: 1.8; color: #68665f; margin: 8px 0 16px; }
-.notes-text { font-size: 13px; line-height: 1.8; color: #24231e; }
-
-/* ── Items: mobile ── */
-.items-mobile { display: block; }
-.table-scroll { display: none; }
-.item-mobile-row {
-    padding: 14px 0;
-    border-top: 1px solid #ece5da;
-}
-.item-mobile-top { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
-.item-mobile-top strong { font-size: 13px; display: block; line-height: 1.4; }
-.item-mobile-top small { display: block; font-size: 10px; color: #777268; margin-top: 2px; }
-.item-subtotal { font-size: 13px; font-weight: 800; color: #ad3b19; white-space: nowrap; }
-.item-mobile-meta { display: flex; flex-wrap: wrap; gap: 8px; font-size: 11px; color: #68665f; margin-top: 5px; }
-.qty-pill { background: #efeadf; padding: 2px 8px; border-radius: 3px; font-weight: 700; font-size: 11px; }
-.cost-note { color: #999; }
-.mod-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
-.mod-tag { background: #f2e5d8; color: #ad3b19; font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 3px; }
-.item-note { font-size: 11px; color: #777268; font-style: italic; margin-top: 4px; }
-
-/* ── Summary list ── */
-.summary-list { font-size: 12px; }
-.summary-list > div {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
+.field-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 130px;
     gap: 10px;
-    padding: 10px 0;
-    border-bottom: 1px solid #ece5da;
 }
-.summary-list dt { color: #68665f; display: flex; align-items: center; gap: 4px; }
-.summary-list dd { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
-.summary-total dt, .summary-total dd { font-weight: 800; color: #24231e; font-size: 13px; }
-.row-discount dt, .row-discount dd { color: #a03015; }
-.muted { color: #777268; font-weight: 400; }
-.accent-bold { font-weight: 800; color: #ad3b19; }
-
-/* ── Payment rows ── */
-.payment-row dt strong { display: block; font-weight: 700; font-size: 13px; }
-.payment-row dt small { display: block; color: #777268; font-size: 10px; margin-top: 2px; }
-.pay-amount { font-size: 14px; font-weight: 800; color: #376229; display: block; text-align: right; }
-
-/* ── Edit panel ── */
-.edit-panel { border: 2px solid #c3441c; }
-.section-label {
-    font-size: 9px;
-    font-weight: 800;
-    letter-spacing: 1.2px;
+.field {
+    display: grid;
+    gap: 6px;
+}
+.field span {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
     text-transform: uppercase;
-    color: #68665f;
-    margin-bottom: 10px;
+    color: var(--soft);
 }
-.edit-fields { display: flex; flex-direction: column; gap: 14px; margin-bottom: 20px; }
-.field label { display: block; font-size: 9px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: #68665f; margin-bottom: 6px; }
-.field textarea, .field input {
+.field textarea,
+.field input,
+.search-input {
     width: 100%;
+    min-width: 0;
     border: 1px solid #d4cdbf;
-    border-radius: 4px;
-    padding: 9px 11px;
-    font-size: 13px;
+    border-radius: 6px;
+    padding: 10px 12px;
+    font-size: 14px;
     background: #fff;
-    color: #24231e;
+    color: var(--ink);
     font-family: inherit;
     resize: none;
 }
-.field textarea:focus, .field input:focus { outline: 2px solid #ad3b19; outline-offset: 1px; }
-.w-discount { width: 140px !important; }
-.edit-items { border: 1px solid #ded7cb; border-radius: 4px; overflow: hidden; margin-bottom: 4px; }
+.edit-items {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    margin-top: 8px;
+}
 .edit-item-row {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 10px 14px;
+    gap: 10px;
+    padding: 10px 12px;
     border-top: 1px solid #ece5da;
-    background: #fffcf6;
-    font-size: 12px;
-}
-.edit-item-row:first-child { border-top: none; }
-.edit-item-info { flex: 1; min-width: 0; }
-.edit-item-name { font-weight: 700; display: block; }
-.edit-item-price { color: #777268; font-size: 10px; }
-.qty-ctrl { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.qty-ctrl button {
-    display: grid; place-items: center;
-    width: 26px; height: 26px;
-    border: 1px solid #d4cdbf;
-    border-radius: 3px;
-    background: #fffcf6;
-    cursor: pointer;
-}
-.qty-ctrl button:hover { background: #efeadf; }
-.qty-ctrl span { width: 30px; text-align: center; font-weight: 800; font-size: 13px; }
-.edit-item-total { width: 70px; text-align: right; font-weight: 800; font-size: 12px; flex-shrink: 0; }
-.remove-btn { color: #a03015; background: none; border: none; cursor: pointer; padding: 3px; flex-shrink: 0; }
-.remove-btn:hover { color: #7f1d1d; }
-.edit-empty { padding: 16px; text-align: center; font-size: 12px; color: #777268; }
-.search-wrap { position: relative; }
-.search-input {
-    width: 100%;
-    border: 1px solid #d4cdbf;
-    border-radius: 4px;
-    padding: 9px 11px 9px 34px;
     font-size: 13px;
-    background: #fff;
-    color: #24231e;
-    font-family: inherit;
 }
-.search-input:focus { outline: 2px solid #ad3b19; outline-offset: 1px; }
-.search-icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #777268; pointer-events: none; }
+.edit-item-row:first-child {
+    border-top: none;
+}
+.edit-item-info {
+    flex: 1;
+    min-width: 0;
+}
+.edit-item-info strong {
+    display: block;
+    overflow-wrap: anywhere;
+}
+.edit-item-info small {
+    color: var(--soft);
+    font-size: 11px;
+}
+.qty-ctrl {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+.qty-ctrl button {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid #d4cdbf;
+    border-radius: 50%;
+    background: var(--paper);
+}
+.qty-ctrl span {
+    width: 28px;
+    text-align: center;
+    font-weight: 800;
+}
+.edit-item-total {
+    width: 76px;
+    text-align: right;
+    font-weight: 800;
+    flex-shrink: 0;
+}
+.remove-btn {
+    color: var(--bad);
+    background: none;
+    border: none;
+    padding: 4px;
+    flex-shrink: 0;
+}
+.edit-empty {
+    padding: 16px;
+    text-align: center;
+    color: var(--soft);
+}
+.search-wrap {
+    position: relative;
+    margin-top: 8px;
+}
+.search-input {
+    padding-left: 34px;
+}
+.search-icon {
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--soft);
+    pointer-events: none;
+}
 .search-dropdown {
     position: absolute;
     z-index: 20;
     width: 100%;
-    margin-top: 3px;
+    margin-top: 4px;
     border: 1px solid #d4cdbf;
-    border-radius: 4px;
-    background: #fffcf6;
+    border-radius: 8px;
+    background: var(--paper);
     box-shadow: 0 8px 24px -4px #24231e26;
-    max-height: 220px;
+    max-height: 240px;
     overflow-y: auto;
 }
 .search-row {
     width: 100%;
     display: flex;
     justify-content: space-between;
-    padding: 9px 14px;
-    font-size: 12px;
+    gap: 10px;
+    padding: 11px 14px;
+    font-size: 13px;
     text-align: left;
+    border: none;
     border-top: 1px solid #ece5da;
     background: none;
-    cursor: pointer;
-    color: #24231e;
+    color: var(--ink);
 }
-.search-row:first-child { border-top: none; }
-.search-row:hover { background: #efeadf; }
-.edit-total-row {
+.search-row:first-child {
+    border-top: none;
+}
+.search-row:hover {
+    background: #efeadf;
+}
+.edit-paper .grand-total {
+    font-family: var(--mono);
+}
+.edit-actions {
     display: flex;
-    justify-content: space-between;
-    align-items: center;
-    border-top: 1px solid #ece5da;
-    padding-top: 14px;
-    margin-top: 14px;
-    font-size: 12px;
-    color: #68665f;
+    gap: 10px;
+    margin-top: 18px;
 }
-.edit-total-row strong { font-size: 20px; font-weight: 800; color: #ad3b19; letter-spacing: -0.5px; }
-.edit-actions { display: flex; gap: 10px; margin-top: 18px; }
 
-/* ── Desktop table ── */
-table { border-collapse: collapse; width: 100%; white-space: nowrap; font-size: 12px; }
-th {
-    text-align: left;
-    font-size: 9px;
-    letter-spacing: 0.5px;
-    text-transform: uppercase;
-    color: #777268;
-    font-weight: 700;
-    padding: 0 14px 12px 0;
+/* ── Phone action bar ── */
+.action-bar {
+    display: none;
 }
-td {
-    padding: 13px 14px 13px 0;
-    border-top: 1px solid #ece5da;
-    vertical-align: top;
-}
-td strong { font-size: 13px; }
-td small { display: block; color: #777268; font-size: 10px; margin-top: 3px; }
-.col-center { text-align: center; }
-.col-right { text-align: right; }
-
-/* ── Share panel ── */
-.share-panel { background: #ebe8d3; border-color: #d0c9af; }
-.share-panel h2 { margin: 8px 0; }
-
-/* ── Footer ── */
-.order-footer {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    margin-top: 28px;
-    padding-top: 16px;
-    border-top: 1px solid #ded7cb;
-    font-size: 9px;
-    color: #777268;
-    letter-spacing: 0.5px;
-}
-.order-footer > span:first-child { font-weight: 700; letter-spacing: 1px; }
 
 /* ── Modal ── */
 .modal-backdrop {
@@ -1036,15 +2154,18 @@ td small { display: block; color: #777268; font-size: 10px; margin-top: 3px; }
     justify-content: center;
     background: #24231e8c;
     padding: 16px;
+    font-family: Arial, Helvetica, sans-serif;
+    color: var(--ink);
 }
 @media (min-width: 560px) {
-    .modal-backdrop { align-items: center; }
+    .modal-backdrop {
+        align-items: center;
+    }
 }
 .modal-panel {
     width: min(500px, 100%);
-    border: 1px solid #ded7cb;
-    border-radius: 6px;
-    background: #fffcf6;
+    border-radius: 14px;
+    background: var(--paper);
     padding: 22px;
     box-shadow: 0 30px 60px -20px #24231ecc;
 }
@@ -1053,69 +2174,200 @@ td small { display: block; color: #777268; font-size: 10px; margin-top: 3px; }
     justify-content: space-between;
     align-items: flex-start;
     gap: 12px;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
 }
-.modal-header .eyebrow { margin-bottom: 6px; }
-.modal-header h2 { font-size: 17px; font-weight: 800; }
+.modal-header h2 {
+    font-size: 18px;
+    font-weight: 850;
+    margin-top: 4px;
+}
 .url-box {
-    border: 1px solid #d4cdbf;
-    border-radius: 4px;
-    background: #f6f2e9;
-    padding: 10px 13px;
-    font-size: 11px;
-    font-family: monospace;
+    border: 1px dashed #cfc7b8;
+    border-radius: 8px;
+    background: var(--bg);
+    padding: 11px 13px;
+    font-size: 12px;
+    font-family: var(--mono);
     word-break: break-all;
-    color: #24231e;
     margin-bottom: 14px;
     user-select: all;
 }
-.modal-actions { display: flex; gap: 9px; }
+.modal-actions {
+    display: flex;
+    gap: 9px;
+}
 
-/* ── Focus & interaction ── */
-.order-page :focus-visible { outline: 2px solid #ad3b19; outline-offset: 3px; }
-.order-page button { cursor: pointer; }
+.order-page :focus-visible,
+.modal-backdrop :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+}
+.order-page button,
+.modal-backdrop button {
+    cursor: pointer;
+}
+.fade-enter-active,
+.fade-leave-active {
+    transition: opacity 0.18s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+    opacity: 0;
+}
 
-/* ── Fade transition ── */
-.fade-enter-active, .fade-leave-active { transition: opacity 0.18s ease; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
-
-/* ── Responsive ── */
-
-/* Tablet: stack main + side vertically; side goes 2-col */
+/* ── Tablet ── */
 @media (max-width: 960px) {
-    .columns { grid-template-columns: 1fr; }
-    .side-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
-    .metric-row { grid-template-columns: repeat(2, 1fr); }
+    .layout {
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+    }
+    .receipt-col,
+    .stubs-col {
+        width: min(100%, 520px);
+    }
+    .deck {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
-/* Show desktop table only when there's enough room */
-@media (min-width: 640px) {
-    .items-mobile { display: none; }
-    .table-scroll { display: block; overflow-x: auto; }
-}
-
-/* Phone: single-column everything */
+/* ── Phone ── */
 @media (max-width: 640px) {
-    .order-heading { gap: 12px; }
-    .heading-actions { gap: 7px; }
-    .metric-row { grid-template-columns: repeat(2, 1fr); gap: 10px; }
-    .metric { padding: 14px; }
-    .metric strong { font-size: 20px; }
-    .status-bar { padding: 13px 16px; }
-    .status-bar-right { display: none; }
-    /* Side panels stack vertically on phones */
-    .side-col { display: flex; flex-direction: column; gap: 14px; }
-    .order-footer { flex-direction: column; }
-    .panel { padding: 16px; }
+    .order-page {
+        padding: 18px 16px 24px;
+    }
+    .order-heading {
+        margin-bottom: 20px;
+    }
+    .heading-actions {
+        display: none;
+    }
+    .layout {
+        gap: 24px;
+    }
+    .paper {
+        padding: 22px 18px 26px;
+    }
+    .receipt {
+        padding-top: 26px;
+    }
+    .order-no strong {
+        font-size: 26px;
+    }
+    .meta {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 4px;
+    }
+    .stamp {
+        top: 64px;
+        right: 8px;
+        font-size: 13px;
+    }
+
+    /* Swipeable deck of stubs */
+    .deck {
+        display: flex;
+        gap: 12px;
+        overflow-x: auto;
+        scroll-snap-type: x mandatory;
+        margin: 0 -16px;
+        padding: 6px 16px 14px;
+        scrollbar-width: none;
+    }
+    .deck::-webkit-scrollbar {
+        display: none;
+    }
+    .stub {
+        flex: 0 0 86%;
+        scroll-snap-align: center;
+    }
+    .stub:hover {
+        transform: none;
+    }
+    .deck-dots {
+        display: flex;
+        justify-content: center;
+        gap: 6px;
+    }
+    .deck-dots button {
+        width: 7px;
+        height: 7px;
+        padding: 0;
+        border: none;
+        border-radius: 99px;
+        background: #cfc7b8;
+        transition:
+            width 0.2s,
+            background 0.2s;
+    }
+    .deck-dots button.on {
+        width: 22px;
+        background: var(--accent);
+    }
+
+    .field-row {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .edit-item-row {
+        flex-wrap: wrap;
+    }
+    .edit-item-info {
+        flex-basis: 100%;
+    }
+    .edit-item-total {
+        margin-left: auto;
+    }
+
+    /* Thumb-reach actions */
+    .action-bar {
+        position: sticky;
+        bottom: 12px;
+        z-index: 30;
+        display: flex;
+        gap: 6px;
+        margin-top: 24px;
+        padding: 6px;
+        border-radius: 999px;
+        background: #24231ef2;
+        box-shadow: 0 12px 28px -8px #24231eaa;
+        backdrop-filter: blur(6px);
+    }
+    .action-bar button {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        min-height: 46px;
+        border: none;
+        border-radius: 999px;
+        background: transparent;
+        color: #f6f2e9;
+        font-size: 13px;
+        font-weight: 800;
+    }
+    .action-bar button:active {
+        background: #ffffff1a;
+    }
+    .action-bar .bar-primary {
+        background: var(--accent-strong);
+    }
+    .action-bar button:disabled {
+        opacity: 0.6;
+    }
 }
 
-/* Very small phones: 1-column metrics */
-@media (max-width: 420px) {
-    .metric-row { grid-template-columns: 1fr; }
-    .heading-actions .action-ghost:not(:last-child) { display: none; }
-    .order-heading h1 { font-size: 26px; }
-}
 @media (prefers-reduced-motion: reduce) {
-    .dot-pulse { animation: none; }
+    .receipt,
+    .stamp,
+    .line,
+    .meter span,
+    .pulse {
+        animation: none;
+    }
+    .line-detail,
+    .line-caret,
+    .stub {
+        transition: none;
+    }
 }
 </style>
