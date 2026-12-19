@@ -86,6 +86,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middleware('role_or_permission:update orders|staff');
 
     Route::inertia('schedule', 'Schedule')->name('schedule.index');
+    Route::get('my-pay', [\App\Http\Controllers\MyPayPageController::class, 'index'])->name('my-pay.index');
 
     Route::get('inventory', [InventoryPageController::class, 'index'])
         ->name('inventory.index')

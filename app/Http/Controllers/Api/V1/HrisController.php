@@ -17,7 +17,7 @@ class HrisController extends Controller
 
     public function employees(): JsonResponse
     {
-        $employees = Employee::orderBy('name')
+        $employees = Employee::with('user:id,name')->orderBy('name')
             ->get()
             ->map(fn ($e) => $this->formatEmployee($e));
 
@@ -27,6 +27,7 @@ class HrisController extends Controller
     public function storeEmployee(Request $request): JsonResponse
     {
         $data = $request->validate([
+            'user_id'         => 'nullable|integer|exists:users,id',
             'name'            => 'required|string|max:255',
             'position'        => 'nullable|string|max:255',
             'employment_type' => 'nullable|in:full_time,part_time,contractual',
@@ -39,12 +40,13 @@ class HrisController extends Controller
 
         $employee = Employee::create($data);
 
-        return response()->json(['data' => $this->formatEmployee($employee)], 201);
+        return response()->json(['data' => $this->formatEmployee($employee->load('user:id,name'))], 201);
     }
 
     public function updateEmployee(Request $request, Employee $employee): JsonResponse
     {
         $data = $request->validate([
+            'user_id'         => 'nullable|integer|exists:users,id',
             'name'            => 'sometimes|string|max:255',
             'position'        => 'nullable|string|max:255',
             'employment_type' => 'nullable|in:full_time,part_time,contractual',
@@ -57,7 +59,7 @@ class HrisController extends Controller
 
         $employee->update($data);
 
-        return response()->json(['data' => $this->formatEmployee($employee->fresh())]);
+        return response()->json(['data' => $this->formatEmployee($employee->fresh()->load('user:id,name'))]);
     }
 
     public function destroyEmployee(Employee $employee): JsonResponse
@@ -257,6 +259,8 @@ class HrisController extends Controller
     {
         return [
             'id'              => $e->id,
+            'user_id'         => $e->user_id,
+            'user_name'       => $e->user?->name,
             'name'            => $e->name,
             'position'        => $e->position,
             'employment_type' => $e->employment_type,

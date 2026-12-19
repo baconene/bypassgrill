@@ -11,6 +11,7 @@ import {
     Users,
     DollarSign,
     CalendarClock,
+    IdCard,
     CalendarDays,
     Archive,
     PieChart,
@@ -37,7 +38,7 @@ import type { NavItem } from '@/types';
 import type { Auth } from '@/types/auth';
 import { dashboard } from '@/routes';
 
-const page = usePage<{ auth: Auth & { roles: string[] } }>();
+const page = usePage<{ auth: Auth & { roles: string[]; hasEmployeeProfile?: boolean } }>();
 const roles = computed<string[]>(() => page.props.auth?.roles ?? []);
 
 const hasRole = (...r: string[]) =>
@@ -82,6 +83,10 @@ const mainNavItems = computed<NavItem[]>(() => {
     }
 
     items.push({ title: 'Scheduler', href: '/schedule', icon: CalendarClock });
+
+    if (page.props.auth?.hasEmployeeProfile) {
+        items.push({ title: 'My Pay & Schedule', href: '/my-pay', icon: IdCard });
+    }
 
     if (hasRole('auditor', 'admin')) {
         items.push({ title: 'Inventory', href: '/inventory', icon: Package });

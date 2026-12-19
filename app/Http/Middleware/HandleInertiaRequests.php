@@ -29,6 +29,8 @@ class HandleInertiaRequests extends Middleware
                 'user' => $user,
                 'roles' => $user ? $user->getRoleNames() : [],
                 'permissions' => $user ? $user->getAllPermissions()->pluck('name') : [],
+                // Linked to an HRIS employee record: shows "My Pay & Schedule" in the sidebar
+                'hasEmployeeProfile' => $user ? $user->employees()->exists() : false,
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
             'logoUrl' => Storage::disk('public')->exists('logo/current.png')

@@ -31,6 +31,8 @@ defineOptions({
 
 interface Employee {
     id: number;
+    user_id: number | null;
+    user_name: string | null;
     name: string;
     position: string | null;
     employment_type: 'full_time' | 'part_time' | 'contractual';
@@ -61,6 +63,7 @@ type Tab = 'employees' | 'payroll' | 'reports';
 const props = defineProps<{
     employees: Employee[];
     payrollRecords: PayrollRecord[];
+    users?: { id: number; name: string; email: string }[];
 }>();
 
 // ── State ──────────────────────────────────────────────────────────────────────
@@ -99,6 +102,7 @@ const dateLabel = new Intl.DateTimeFormat('en-PH', {
 const showEmpModal = ref(false);
 const editingEmp = ref<Employee | null>(null);
 const emptyEmpForm = () => ({
+    user_id: null as number | null,
     name: '',
     position: '',
     employment_type: 'full_time' as Employee['employment_type'],
@@ -119,6 +123,7 @@ function openAddEmp() {
 function openEditEmp(emp: Employee) {
     editingEmp.value = emp;
     empForm.value = {
+        user_id: emp.user_id,
         name: emp.name,
         position: emp.position ?? '',
         employment_type: emp.employment_type,
@@ -626,6 +631,9 @@ const statusLabel: Record<string, string> = {
                                 · {{ money(emp.base_rate)
                                 }}{{ salaryTypeLabel[emp.salary_type] }}
                             </p>
+                            <p v-if="emp.user_name" class="linked-login">
+                                Login: {{ emp.user_name }}
+                            </p>
                             <p v-if="emp.hired_at">
                                 Hired {{ fmtDate(emp.hired_at) }}
                             </p>
@@ -1078,6 +1086,23 @@ const statusLabel: Record<string, string> = {
                                 type="date"
                         /></label>
                     </div>
+                    <label class="field"
+                        >Linked login
+                        <select v-model="empForm.user_id">
+                            <option :value="null">Not linked</option>
+                            <option
+                                v-for="u in props.users ?? []"
+                                :key="u.id"
+                                :value="u.id"
+                            >
+                                {{ u.name }} · {{ u.email }}
+                            </option>
+                        </select>
+                        <small class="field-hint"
+                            >They'll see this record's salary and payslips on
+                            My Pay. One login can hold several records.</small
+                        >
+                    </label>
                     <label class="check-row"
                         ><input v-model="empForm.is_active" type="checkbox" />
                         <span
@@ -2097,5 +2122,14 @@ tfoot td {
     .modal-foot > button {
         flex: 1;
     }
+}
+.linked-login {
+    color: #2b4e1f;
+    font-weight: 700;
+}
+.field-hint {
+    font-size: 11px;
+    font-weight: 400;
+    color: #777268;
 }
 </style>

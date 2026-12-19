@@ -11,10 +11,12 @@ class HrisPageController extends Controller
 {
     public function index(): Response
     {
-        $employees = Employee::orderBy('name')
+        $employees = Employee::with('user:id,name')->orderBy('name')
             ->get()
             ->map(fn ($e) => [
                 'id'              => $e->id,
+                'user_id'         => $e->user_id,
+                'user_name'       => $e->user?->name,
                 'name'            => $e->name,
                 'position'        => $e->position,
                 'employment_type' => $e->employment_type,
@@ -48,6 +50,8 @@ class HrisPageController extends Controller
         return Inertia::render('HrisPage', [
             'employees'      => $employees,
             'payrollRecords' => $payrollRecords,
+            // Logins an employee record can be linked to
+            'users'          => \App\Models\User::orderBy('name')->get(['id', 'name', 'email']),
         ]);
     }
 }

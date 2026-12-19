@@ -224,17 +224,20 @@ Route::prefix('v1')->group(function () {
             return response()->json(['ok' => true, 'message' => 'Config and app cache cleared. Broadcasting driver is now: ' . config('broadcasting.default')]);
         });
 
-        Route::get('/hris/employees', [HrisController::class, 'employees']);
-        Route::post('/hris/employees', [HrisController::class, 'storeEmployee']);
-        Route::put('/hris/employees/{employee}', [HrisController::class, 'updateEmployee']);
-        Route::delete('/hris/employees/{employee}', [HrisController::class, 'destroyEmployee']);
+        // Salaries and payroll: admins only. Employees see their own on the My Pay page.
+        Route::middleware('role:admin')->group(function () {
+            Route::get('/hris/employees', [HrisController::class, 'employees']);
+            Route::post('/hris/employees', [HrisController::class, 'storeEmployee']);
+            Route::put('/hris/employees/{employee}', [HrisController::class, 'updateEmployee']);
+            Route::delete('/hris/employees/{employee}', [HrisController::class, 'destroyEmployee']);
 
-        Route::get('/hris/payroll', [HrisController::class, 'payrollRecords']);
-        Route::get('/hris/payroll-report', [HrisController::class, 'payrollReport'])->middleware('role:admin');
-        Route::post('/hris/payroll', [HrisController::class, 'storePayroll']);
-        Route::post('/hris/payroll/bulk-release', [HrisController::class, 'bulkReleasePayroll'])->middleware('role:admin');
-        Route::post('/hris/payroll/{payrollRecord}/pay', [HrisController::class, 'markPayrollPaid']);
-        Route::delete('/hris/payroll/{payrollRecord}', [HrisController::class, 'destroyPayroll']);
+            Route::get('/hris/payroll', [HrisController::class, 'payrollRecords']);
+            Route::get('/hris/payroll-report', [HrisController::class, 'payrollReport'])->middleware('role:admin');
+            Route::post('/hris/payroll', [HrisController::class, 'storePayroll']);
+            Route::post('/hris/payroll/bulk-release', [HrisController::class, 'bulkReleasePayroll'])->middleware('role:admin');
+            Route::post('/hris/payroll/{payrollRecord}/pay', [HrisController::class, 'markPayrollPaid']);
+            Route::delete('/hris/payroll/{payrollRecord}', [HrisController::class, 'destroyPayroll']);
+        });
 
         Route::get('/print-jobs', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'index']);
         Route::post('/print-jobs', [\App\Http\Controllers\Api\V1\PrintJobController::class, 'store']);
