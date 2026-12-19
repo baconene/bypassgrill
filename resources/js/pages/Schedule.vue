@@ -10,6 +10,7 @@ import {
     Pencil,
     Plus,
     Trash2,
+    Users,
     X,
 } from 'lucide-vue-next';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
@@ -129,6 +130,52 @@ const summary = ref<Summary | null>(null);
 // Phones read better as a list; the toggle is there on every screen size
 const view = ref<'month' | 'agenda'>('month');
 
+// ── Tabs ─────────────────────────────────────────────────────────────────────
+// Overview (admins), Calendar, and on narrow screens the selected Day on its own tab,
+// so nobody has to scroll past one section to reach the next.
+type Tab = 'overview' | 'calendar' | 'day';
+const tab = ref<Tab>('calendar');
+let tabChosen = false;
+const wideQuery =
+    typeof window !== 'undefined'
+        ? window.matchMedia('(min-width: 981px)')
+        : null;
+const isWide = ref(wideQuery?.matches ?? true);
+wideQuery?.addEventListener('change', (ev) => {
+    isWide.value = ev.matches;
+
+    // The day sits beside the calendar on wide screens
+    if (ev.matches && tab.value === 'day') {
+        tab.value = 'calendar';
+    }
+});
+const setTab = (t: Tab) => {
+    tabChosen = true;
+    tab.value = t;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+// Day tab: step to the previous or next day, following into the next month
+const stepDay = (delta: number) => {
+    const d = parseYmd(selected.value);
+    const next = ymd(
+        new Date(d.getFullYear(), d.getMonth(), d.getDate() + delta),
+    );
+
+    if (next.slice(0, 7) !== month.value) {
+        month.value = next.slice(0, 7);
+    }
+
+    selected.value = next;
+};
+// Picking a date: on phones and tablets, open its details tab straight away
+const pickDay = (date: string) => {
+    selected.value = date;
+
+    if (!isWide.value) {
+        setTab('day');
+    }
+};
+
 const load = async () => {
     loading.value = true;
 
@@ -142,6 +189,12 @@ const load = async () => {
         canManageDays.value = data.can_manage_days;
         me.value = data.me;
         summary.value = data.summary ?? null;
+
+        // Admins land on the team overview the first time the page loads
+        if (!tabChosen && summary.value) {
+            tab.value = 'overview';
+            tabChosen = true;
+        }
     } catch {
         toast.error('Couldn’t load the schedule.');
     } finally {
@@ -447,9 +500,7 @@ const cellLabel = (e: Entry) =>
           ? `Out ${fmtTimeTiny(e.start_time)}`
           : typeLabels[e.type];
 
-const calendarEl = ref<HTMLElement | null>(null);
-const dayPanelEl = ref<HTMLElement | null>(null);
-// From the summary: show that day in the calendar and bring the day details into view
+// From the summary: open that day (beside the calendar on wide screens, its own tab otherwise)
 const jumpTo = async (date: string) => {
     if (date.slice(0, 7) !== month.value) {
         month.value = date.slice(0, 7);
@@ -457,11 +508,7 @@ const jumpTo = async (date: string) => {
 
     selected.value = date;
     await nextTick();
-    const wide = window.matchMedia('(min-width: 981px)').matches;
-    (wide ? calendarEl.value : dayPanelEl.value)?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'start',
-    });
+    setTab(isWide.value ? 'calendar' : 'day');
 };
 // Tapping a roster cell edits what is there, or plots a shift for that person and day
 const plotCell = (personId: number, date: string, existing: Entry[]) => {
@@ -548,10 +595,52 @@ const remove = async (e: Entry) => {
             </button>
         </header>
 
+        <!-- ── Tabs ─────────────────────────────────────────────────── -->
+        <nav class="tabs" role="tablist" aria-label="Scheduler sections">
+            <button
+                v-if="summary"
+                type="button"
+                role="tab"
+                :aria-selected="tab === 'overview'"
+                @click="setTab('overview')"
+            >
+                <Users :size="15" aria-hidden="true" />Overview
+                <span
+                    v-if="gapCount"
+                    class="tab-badge"
+                    :title="`${gapCount} days with nobody working`"
+                    >{{ gapCount }}</span
+                >
+            </button>
+            <button
+                type="button"
+                role="tab"
+                :aria-selected="tab === 'calendar' || (isWide && tab === 'day')"
+                @click="setTab('calendar')"
+            >
+                <CalendarDays :size="15" aria-hidden="true" />Calendar
+            </button>
+            <button
+                v-if="!isWide"
+                type="button"
+                role="tab"
+                :aria-selected="tab === 'day'"
+                @click="setTab('day')"
+            >
+                <CalendarClock :size="15" aria-hidden="true" />{{
+                    selected === today ? 'Today' : fmtShort(selected)
+                }}
+                <span v-if="selectedEntries.length" class="tab-count">{{
+                    selectedEntries.length
+                }}</span>
+            </button>
+        </nav>
+
         <!-- ── Team summary (admins) ─────────────────────────────────── -->
         <section
             v-if="summary"
-            class="team-summary"
+            v-show="tab === 'overview'"
+            class="team-summary tab-pane"
             aria-labelledby="summary-title"
         >
             <h2 id="summary-title" class="sr-only">Team summary</h2>
@@ -772,10 +861,10 @@ const remove = async (e: Entry) => {
             </div>
         </section>
 
-        <div class="layout">
+        <div v-show="tab !== 'overview'" class="layout tab-pane">
             <!-- ── Calendar ─────────────────────────────────────────── -->
             <section
-                ref="calendarEl"
+                v-show="tab === 'calendar' || isWide"
                 class="panel calendar"
                 aria-labelledby="month-title"
             >
@@ -872,7 +961,7 @@ const remove = async (e: Entry) => {
                             }"
                             :aria-pressed="cell.date === selected"
                             :aria-label="`${fmtLong(cell.date)}${cell.status ? (cell.status.is_open ? ', operating' : ', closed') : ''}, ${cell.entries.length} schedule entries`"
-                            @click="selected = cell.date"
+                            @click="pickDay(cell.date)"
                         >
                             <span class="cell-top">
                                 <span class="cell-day">{{ cell.day }}</span>
@@ -931,7 +1020,7 @@ const remove = async (e: Entry) => {
                                     'is-selected': c.date === selected,
                                     'is-closed': c.status?.is_open === false,
                                 }"
-                                @click="selected = c.date"
+                                @click="pickDay(c.date)"
                             >
                                 <span class="agenda-date">
                                     <small>{{ weekdayShort(c.date) }}</small>
@@ -999,10 +1088,37 @@ const remove = async (e: Entry) => {
 
             <!-- ── Selected day ─────────────────────────────────────── -->
             <aside
-                ref="dayPanelEl"
+                v-show="tab === 'day' || isWide"
                 class="panel day-panel"
                 aria-labelledby="day-title"
             >
+                <div class="day-nav">
+                    <button
+                        type="button"
+                        class="ghost-button"
+                        @click="setTab('calendar')"
+                    >
+                        <ChevronLeft :size="14" aria-hidden="true" />Calendar
+                    </button>
+                    <div class="day-steps">
+                        <button
+                            type="button"
+                            class="icon-button"
+                            aria-label="Previous day"
+                            @click="stepDay(-1)"
+                        >
+                            <ChevronLeft :size="16" />
+                        </button>
+                        <button
+                            type="button"
+                            class="icon-button"
+                            aria-label="Next day"
+                            @click="stepDay(1)"
+                        >
+                            <ChevronRight :size="16" />
+                        </button>
+                    </div>
+                </div>
                 <p class="eyebrow">SELECTED DAY</p>
                 <h2 id="day-title">{{ fmtLong(selected) }}</h2>
 
@@ -1907,6 +2023,83 @@ input[type='checkbox'] {
     margin-top: 4px;
 }
 
+/* ── Tabs ── */
+.tabs {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    gap: 4px;
+    width: fit-content;
+    max-width: 100%;
+    margin-bottom: 18px;
+    padding: 4px;
+    border-radius: 99px;
+    background: #ebe4d8;
+    box-shadow: 0 6px 16px -10px #24231e55;
+}
+.tabs button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 40px;
+    padding: 0 18px;
+    border: 0;
+    border-radius: 99px;
+    background: transparent;
+    font-size: 13px;
+    font-weight: 800;
+    color: #68665f;
+    white-space: nowrap;
+    transition:
+        background 0.15s,
+        color 0.15s;
+}
+.tabs button[aria-selected='true'] {
+    background: #24231e;
+    color: #f6f2e9;
+}
+.tab-badge,
+.tab-count {
+    display: grid;
+    place-items: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 99px;
+    font-size: 10px;
+    font-weight: 850;
+}
+.tab-badge {
+    background: #c3441c;
+    color: #fff;
+}
+.tab-count {
+    background: #d4cdbf;
+    color: #24231e;
+}
+.tabs button[aria-selected='true'] .tab-count {
+    background: #4a4840;
+    color: #f6f2e9;
+}
+.tab-pane {
+    animation: pane-in 0.22s ease both;
+}
+@keyframes pane-in {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+.team-summary.tab-pane {
+    margin-bottom: 0;
+}
+.day-nav {
+    display: none;
+}
+
 /* ── Team summary ── */
 .team-summary {
     display: grid;
@@ -2428,11 +2621,30 @@ input[type='checkbox'] {
 }
 
 @media (max-width: 980px) {
+    .tabs {
+        width: 100%;
+    }
+    .tabs button {
+        flex: 1;
+        padding: 0 10px;
+    }
+    .day-nav {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 14px;
+    }
+    .day-steps {
+        display: flex;
+        gap: 6px;
+    }
+
     .layout {
         grid-template-columns: 1fr;
     }
 }
 @media (prefers-reduced-motion: reduce) {
+    .tab-pane,
     .glance-card,
     .cov-bar i {
         animation: none;
