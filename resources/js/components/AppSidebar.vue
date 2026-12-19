@@ -84,8 +84,9 @@ const mainNavItems = computed<NavItem[]>(() => {
 
     items.push({ title: 'Scheduler', href: '/schedule', icon: CalendarClock });
 
-    if (page.props.auth?.hasEmployeeProfile) {
-        items.push({ title: 'My Pay & Schedule', href: '/my-pay', icon: IdCard });
+    // Staff always get it (the page tells them to ask an admin if their login isn't linked yet)
+    if (hasRole('staff') || page.props.auth?.hasEmployeeProfile) {
+        items.push({ title: 'My Payroll', href: '/my-pay', icon: IdCard });
     }
 
     if (hasRole('auditor', 'admin')) {
