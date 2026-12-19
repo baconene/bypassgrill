@@ -86,6 +86,14 @@ Route::prefix('v1')->group(function () {
         }
 
         Route::middleware('auth')->group(function () {
+        // Team calendar: everyone signed in plots their own schedule; admins set operating days
+        Route::get('/schedule', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'index']);
+        Route::post('/schedule/entries', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'storeEntry']);
+        Route::put('/schedule/entries/{entry}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'updateEntry']);
+        Route::delete('/schedule/entries/{entry}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'destroyEntry']);
+        Route::put('/schedule/days/{date}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'setDay']);
+        Route::delete('/schedule/days/{date}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'clearDay']);
+
         Route::middleware('role:cashier|admin|auditor')->group(function () {
             Route::get('/shift-checklist', [\App\Http\Controllers\Api\V1\ShiftChecklistController::class, 'index']);
             Route::post('/shift-checklist', [\App\Http\Controllers\Api\V1\ShiftChecklistController::class, 'store']);

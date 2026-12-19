@@ -11,7 +11,7 @@ use Inertia\Response;
 
 class UserManagementController extends Controller
 {
-    private const ROLES = ['admin', 'cashier', 'kitchen', 'auditor'];
+    private const ROLES = ['admin', 'cashier', 'kitchen', 'auditor', 'staff'];
 
     public function index(): Response
     {

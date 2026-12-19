@@ -39,6 +39,10 @@ const roleInfo: Record<string, { color: string; access: string[] }> = {
         color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
         access: ['Inventory management', 'View reports', 'Financial reports'],
     },
+    staff: {
+        color: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
+        access: ['Dashboard & sales figures (view only)', 'Kitchen Monitor (view only)', 'Reports (view only)', 'Plot own leave & schedule'],
+    },
 }
 
 const roleBadgeColor = (r: string) => roleInfo[r]?.color ?? 'bg-muted text-muted-foreground'

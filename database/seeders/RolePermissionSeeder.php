@@ -15,6 +15,7 @@ class RolePermissionSeeder extends Seeder
         $cashierRole = Role::firstOrCreate(['name' => 'cashier', 'guard_name' => 'web'], ['description' => 'Cashier staff']);
         $kitchenRole = Role::firstOrCreate(['name' => 'kitchen', 'guard_name' => 'web'], ['description' => 'Kitchen/Queue staff']);
         $auditorRole = Role::firstOrCreate(['name' => 'auditor', 'guard_name' => 'web'], ['description' => 'Auditor/Inventory staff']);
+        $staffRole   = Role::firstOrCreate(['name' => 'staff',   'guard_name' => 'web'], ['description' => 'Staff (view only)']);
         $adminRole   = Role::firstOrCreate(['name' => 'admin',   'guard_name' => 'web'], ['description' => 'Administrator']);
 
         // Create permissions
@@ -46,6 +47,7 @@ class RolePermissionSeeder extends Seeder
         $cashierRole->syncPermissions($cashierPermissions);
         $kitchenRole->syncPermissions($kitchenPermissions);
         $auditorRole->syncPermissions($auditorPermissions);
+        $staffRole->syncPermissions(['view orders', 'view reports']);
         $adminRole->syncPermissions($adminPermissions);
     }
 }

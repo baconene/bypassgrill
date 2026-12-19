@@ -30,13 +30,14 @@ return Application::configure(basePath: dirname(__DIR__))
 
         // Admin date/time override — runs after the session is available so the
         // user can be resolved (applies to api record creation: orders, payments…).
-        $middleware->api(append: [\App\Http\Middleware\ApplySystemClock::class]);
+        $middleware->api(append: [\App\Http\Middleware\ApplySystemClock::class, \App\Http\Middleware\ReadOnlyStaff::class]);
 
         $middleware->web(append: [
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
             \App\Http\Middleware\ApplySystemClock::class,
+            \App\Http\Middleware\ReadOnlyStaff::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

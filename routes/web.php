@@ -83,7 +83,9 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('kitchen', [QueueMonitorController::class, 'index'])
         ->name('kitchen.index')
-        ->middleware('can:update orders');
+        ->middleware('role_or_permission:update orders|staff');
+
+    Route::inertia('schedule', 'Schedule')->name('schedule.index');
 
     Route::get('inventory', [InventoryPageController::class, 'index'])
         ->name('inventory.index')
@@ -99,15 +101,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('financial', [FinancialPageController::class, 'index'])
         ->name('financial.index')
-        ->middleware('can:view reports');
+        ->middleware(['can:view reports', 'role:admin|auditor']);
 
     Route::get('bills', [BillsPageController::class, 'index'])
         ->name('bills.index')
-        ->middleware('can:view reports');
+        ->middleware(['can:view reports', 'role:admin|auditor']);
 
     Route::get('bills/pay-bulk', [BillsPageController::class, 'bulk'])
         ->name('bills.pay-bulk')
-        ->middleware('can:view reports');
+        ->middleware(['can:view reports', 'role:admin|auditor']);
 
     Route::inertia('production-forecast', 'ProductionForecast')
         ->name('production.forecast')->middleware('can:view reports');

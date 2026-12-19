@@ -10,6 +10,7 @@ import {
     UtensilsCrossed,
     Users,
     DollarSign,
+    CalendarClock,
     CalendarDays,
     Archive,
     PieChart,
@@ -32,9 +33,9 @@ import {
     SidebarMenuItem,
     SidebarTrigger,
 } from '@/components/ui/sidebar';
-import { dashboard } from '@/routes';
 import type { NavItem } from '@/types';
 import type { Auth } from '@/types/auth';
+import { dashboard } from '@/routes';
 
 const page = usePage<{ auth: Auth & { roles: string[] } }>();
 const roles = computed<string[]>(() => page.props.auth?.roles ?? []);
@@ -67,13 +68,20 @@ const mainNavItems = computed<NavItem[]>(() => {
         items.push({ title: 'Parcels', href: '/parcels', icon: Archive });
     }
 
-    if (hasRole('kitchen', 'admin')) {
+    if (hasRole('kitchen', 'admin', 'staff')) {
         items.push({
             title: 'Kitchen Monitor',
             href: '/kitchen',
             icon: ChefHat,
         });
     }
+
+    // Staff are view-only: sales and reports, but not inventory or the ledger
+    if (hasRole('staff') && !hasRole('auditor', 'admin')) {
+        items.push({ title: 'Reports', href: '/reports', icon: BarChart3 });
+    }
+
+    items.push({ title: 'Scheduler', href: '/schedule', icon: CalendarClock });
 
     if (hasRole('auditor', 'admin')) {
         items.push({ title: 'Inventory', href: '/inventory', icon: Package });

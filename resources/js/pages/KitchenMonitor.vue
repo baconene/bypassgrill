@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { Head, Link, router } from '@inertiajs/vue3'
+import { Head, Link, router, usePage } from '@inertiajs/vue3'
 import '../../css/grill-theme.css'
 import { toast } from 'vue-sonner'
 import api from '@/utils/api'
@@ -31,6 +31,13 @@ interface Order {
 interface Product { id: number; name: string; price: number; category: string | null }
 
 const props = defineProps<{ initialOrders: Order[]; products: Product[] }>()
+
+// Staff watch the queue but cannot change it
+const page = usePage<{ auth: { roles: string[]; permissions?: string[] } }>()
+const canManage = computed(() =>
+    (page.props.auth?.roles ?? []).includes('admin') ||
+    (page.props.auth?.permissions ?? []).includes('update orders'),
+)
 
 // ── State ────────────────────────────────────────────────────────
 const orders = ref<Order[]>(props.initialOrders.map(normalizeOrder))
@@ -301,7 +308,7 @@ const saveEdit = async () => {
     <Head title="Kitchen Monitor" />
 
     <div :class="['grill-theme kitchen-page space-y-4', { 'is-portrait': portraitMode }]">
-        <p class="kitchen-eyebrow"><ChefHat class="h-3.5 w-3.5" aria-hidden="true" /> BYPASS GRILL / KITCHEN</p>
+        <p class="kitchen-eyebrow"><ChefHat class="h-3.5 w-3.5" aria-hidden="true" /> BYPASS GRILL / KITCHEN<span v-if="!canManage" class="ml-2 rounded-full bg-[#ece5da] px-2 py-0.5 text-[10px] font-bold tracking-wide text-[#68665f]">VIEW ONLY</span></p>
         <!-- Header row: stats + orientation toggle -->
         <div class="flex items-center gap-3">
             <div class="grid grid-cols-3 gap-2 sm:gap-3 flex-1 min-w-0">
@@ -327,7 +334,7 @@ const saveEdit = async () => {
                     <Monitor v-else class="h-5 w-5" />
                     <span>{{ portraitMode ? 'Portrait' : 'Landscape' }}</span>
                 </button>
-                <button @click="completeAll" :disabled="completingAll || orders.length === 0"
+                <button v-if="canManage" @click="completeAll" :disabled="completingAll || orders.length === 0"
                     class="flex items-center justify-center gap-1 rounded-xl border border-[#ded7cb] bg-[#fffcf6] px-3 py-1.5 text-xs font-semibold text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 transition-colors"
                     title="Complete all active orders">
                     <CheckCheck class="h-3.5 w-3.5" />
@@ -359,8 +366,8 @@ const saveEdit = async () => {
                                 </div>
                                 <div class="kitchen-card-tools">
                                     <span :class="['text-xs rounded-full px-1.5 py-0.5 font-medium', ageClass(order.created_at)]">{{ ageMinutes(order.created_at) }}m</span>
-                                    <button @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
-                                    <button @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
+                                    <button v-if="canManage" @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
+                                    <button v-if="canManage" @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
                                 </div>
                             </div>
                             <div class="flex flex-wrap items-center gap-1 mb-1">
@@ -376,7 +383,7 @@ const saveEdit = async () => {
                                 <p v-if="order.notes" class="text-xs text-muted-foreground italic truncate flex-1 mr-1">{{ order.notes }}</p>
                                 <span :class="['font-bold text-primary shrink-0', portraitMode ? 'text-xs' : 'text-sm']">{{ formatPrice(order.total_amount) }}</span>
                             </div>
-                            <button @click="updateStatus(order.id, 'preparing')" :disabled="updatingId === order.id"
+                            <button v-if="canManage" @click="updateStatus(order.id, 'preparing')" :disabled="updatingId === order.id"
                                 :class="['kitchen-action is-start w-full', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
                                 <RefreshCw v-if="updatingId === order.id" class="inline h-3 w-3 animate-spin mr-1" />{{ portraitMode ? 'Prepare' : 'Start Preparing' }}
                             </button>
@@ -405,8 +412,8 @@ const saveEdit = async () => {
                                 </div>
                                 <div class="kitchen-card-tools">
                                     <span :class="['text-xs rounded-full px-1.5 py-0.5 font-medium', ageClass(order.created_at)]">{{ ageMinutes(order.created_at) }}m</span>
-                                    <button @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
-                                    <button @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
+                                    <button v-if="canManage" @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
+                                    <button v-if="canManage" @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
                                 </div>
                             </div>
                             <div class="flex flex-wrap items-center gap-1 mb-1">
@@ -422,7 +429,7 @@ const saveEdit = async () => {
                                 <p v-if="order.notes" class="text-xs text-muted-foreground italic truncate flex-1 mr-1">{{ order.notes }}</p>
                                 <span :class="['font-bold text-primary shrink-0', portraitMode ? 'text-xs' : 'text-sm']">{{ formatPrice(order.total_amount) }}</span>
                             </div>
-                            <button @click="updateStatus(order.id, 'ready')" :disabled="updatingId === order.id"
+                            <button v-if="canManage" @click="updateStatus(order.id, 'ready')" :disabled="updatingId === order.id"
                                 :class="['kitchen-action is-ready w-full', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
                                 <RefreshCw v-if="updatingId === order.id" class="inline h-3 w-3 animate-spin mr-1" />{{ portraitMode ? 'Ready' : 'Mark Ready' }}
                             </button>
@@ -437,7 +444,7 @@ const saveEdit = async () => {
                     <h2 :class="['kitchen-col-title is-ready flex items-center gap-1.5', portraitMode ? 'text-xs' : 'text-sm']">
                         <span class="kitchen-dot" /> Ready
                     </h2>
-                    <button v-if="ready.length > 0" @click="completeAllReady" :disabled="completingAll"
+                    <button v-if="canManage && ready.length > 0" @click="completeAllReady" :disabled="completingAll"
                         :class="['kitchen-action is-done flex items-center gap-1', portraitMode ? 'px-1.5 py-0.5 text-[10px]' : 'px-2.5 py-1 text-xs']">
                         <CheckCheck class="h-3 w-3" />
                         Done All
@@ -458,8 +465,8 @@ const saveEdit = async () => {
                                 </div>
                                 <div class="kitchen-card-tools">
                                     <span :class="['text-xs rounded-full px-1.5 py-0.5 font-medium', ageClass(order.created_at)]">{{ ageMinutes(order.created_at) }}m</span>
-                                    <button @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
-                                    <button @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
+                                    <button v-if="canManage" @click="openEdit(order)" class="rounded-full p-0.5 hover:bg-muted text-muted-foreground" title="Edit"><Pencil class="h-3 w-3" /></button>
+                                    <button v-if="canManage" @click="cancelOrder(order.id)" :disabled="updatingId === order.id" class="rounded-full p-0.5 hover:bg-red-50 dark:hover:bg-red-950/30 text-muted-foreground hover:text-red-600 disabled:opacity-40" title="Cancel"><X class="h-3 w-3" /></button>
                                 </div>
                             </div>
                             <div class="flex flex-wrap items-center gap-1 mb-1">
@@ -475,7 +482,7 @@ const saveEdit = async () => {
                                 <p v-if="order.notes" class="text-xs text-muted-foreground italic truncate flex-1 mr-1">{{ order.notes }}</p>
                                 <span :class="['font-bold text-primary shrink-0', portraitMode ? 'text-xs' : 'text-sm']">{{ formatPrice(order.total_amount) }}</span>
                             </div>
-                            <button @click="updateStatus(order.id, 'completed')" :disabled="updatingId === order.id"
+                            <button v-if="canManage" @click="updateStatus(order.id, 'completed')" :disabled="updatingId === order.id"
                                 :class="['kitchen-action is-done w-full', portraitMode ? 'py-1 text-xs' : 'py-2 text-sm']">
                                 <RefreshCw v-if="updatingId === order.id" class="inline h-3 w-3 animate-spin mr-1" />{{ portraitMode ? 'Done' : 'Mark Completed' }}
                             </button>

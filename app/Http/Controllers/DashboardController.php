@@ -40,6 +40,7 @@ class DashboardController extends Controller
             'servingTime'            => $this->buildServingTime($user),
             'pendingProductBreakdown' => $this->buildPendingProductBreakdown($user),
             'depositShift'           => $this->buildDepositShift($user),
+            'scheduleToday'          => $this->buildScheduleToday(),
             'shiftChecklist'         => $user->hasAnyRole(['admin', 'cashier', 'auditor'])
                 ? $this->shiftChecklist->for($user)
                 : null,
@@ -116,7 +117,7 @@ class DashboardController extends Controller
     {
         $stats = [];
 
-        if ($user->hasAnyRole(['admin', 'cashier'])) {
+        if ($user->hasAnyRole(['admin', 'cashier', 'staff'])) {
             $stats['today_orders'] = Order::whereDate('created_at', today())->count();
             $stats['today_revenue'] = (float) Order::whereDate('created_at', today())
                 ->where('payment_status', 'paid')
@@ -124,7 +125,7 @@ class DashboardController extends Controller
             $stats['active_orders'] = Order::whereIn('status', ['pending', 'preparing'])->count();
         }
 
-        if ($user->hasAnyRole(['admin', 'kitchen'])) {
+        if ($user->hasAnyRole(['admin', 'kitchen', 'staff'])) {
             $stats['pending_orders'] = Order::where('status', 'pending')->count();
             $stats['preparing_orders'] = Order::where('status', 'preparing')->count();
             $stats['ready_orders'] = Order::where('status', 'ready')->count();
@@ -142,7 +143,7 @@ class DashboardController extends Controller
 
     private function buildServingTime($user): ?array
     {
-        if (! $user->hasAnyRole(['admin', 'cashier', 'kitchen'])) {
+        if (! $user->hasAnyRole(['admin', 'cashier', 'kitchen', 'staff'])) {
             return null;
         }
 
@@ -184,7 +185,7 @@ class DashboardController extends Controller
 
     private function buildPendingProductBreakdown($user): array
     {
-        if (! $user->hasAnyRole(['admin', 'cashier', 'kitchen'])) {
+        if (! $user->hasAnyRole(['admin', 'cashier', 'kitchen', 'staff'])) {
             return [];
         }
 
@@ -203,11 +204,32 @@ class DashboardController extends Controller
             ->toArray();
     }
 
+    /** Whether the store operates today and who is on leave, out or working, from the Scheduler. */
+    private function buildScheduleToday(): array
+    {
+        $today = today()->toDateString();
+        $day = \App\Models\OperatingDay::where('date', $today)->first();
+        $entries = \App\Models\StaffSchedule::with('user:id,name')
+            ->whereDate('start_date', '<=', $today)->whereDate('end_date', '>=', $today)
+            ->orderBy('start_time')->get();
+
+        return [
+            'is_open' => $day?->is_open,
+            'note' => $day?->note,
+            'entries' => $entries->map(fn ($e) => [
+                'name' => $e->user?->name,
+                'type' => $e->type,
+                'start_time' => $e->start_time ? substr($e->start_time, 0, 5) : null,
+                'end_time' => $e->end_time ? substr($e->end_time, 0, 5) : null,
+            ])->values()->all(),
+        ];
+    }
+
     private function recentOrders(): array
     {
         $user = auth()->user();
 
-        if (! $user->hasAnyRole(['admin', 'cashier', 'kitchen', 'auditor'])) {
+        if (! $user->hasAnyRole(['admin', 'cashier', 'kitchen', 'auditor', 'staff'])) {
             return [];
         }
 

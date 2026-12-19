@@ -9,6 +9,7 @@ import {
     ClipboardList,
     Flame,
     Package,
+    CalendarClock,
     CalendarDays,
     CalendarRange,
     ShoppingCart,
@@ -72,6 +73,16 @@ interface ChecklistStep {
     marked: boolean;
     note?: { tags: string[]; note: string | null } | null;
 }
+interface ScheduleToday {
+    is_open: boolean | null;
+    note: string | null;
+    entries: {
+        name: string | null;
+        type: 'leave' | 'out' | 'shift';
+        start_time: string | null;
+        end_time: string | null;
+    }[];
+}
 interface NoteOption {
     key: string;
     label: string;
@@ -93,6 +104,7 @@ const props = defineProps<{
     pendingProductBreakdown: { name: string; qty: number }[];
     depositShift: DepositShift | null;
     shiftChecklist: ShiftChecklist | null;
+    scheduleToday?: ScheduleToday;
 }>();
 const page = usePage<{
     auth: Auth & { roles: string[]; permissions?: string[] };
@@ -103,6 +115,33 @@ const canSell = computed(() => hasRole('admin', 'cashier'));
 const canCook = computed(() => hasRole('admin', 'kitchen'));
 const canReport = computed(() => hasRole('admin', 'auditor'));
 const canDeposit = computed(() => hasRole('admin', 'cashier', 'auditor'));
+// Staff see the sales and kitchen figures but cannot act on them
+const isStaff = computed(() => hasRole('staff'));
+const seesSales = computed(() => canSell.value || isStaff.value);
+const seesKitchen = computed(() => canCook.value || isStaff.value);
+const scheduleTypeLabels: Record<string, string> = {
+    leave: 'On leave',
+    out: 'Out',
+    shift: 'Working',
+};
+const fmtTime = (t: string | null) => {
+    if (!t) {
+        return '';
+    }
+
+    const [h, m] = t.split(':').map(Number);
+
+    return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`;
+};
+const scheduleRows = computed(() =>
+    (props.scheduleToday?.entries ?? []).map((e) => ({
+        ...e,
+        label: scheduleTypeLabels[e.type] ?? e.type,
+        hours: e.start_time
+            ? `${fmtTime(e.start_time)} – ${fmtTime(e.end_time)}`
+            : 'All day',
+    })),
+);
 
 // Shift checklist: what the routine says to do, ticked from what the shift
 // actually recorded. Only the two steps that can have nothing to record are
@@ -263,7 +302,7 @@ const canViewOrders = computed(
         hasRole('admin') ||
         (page.props.auth.permissions ?? []).includes('view orders'),
 );
-const operational = computed(() => canSell.value || canCook.value);
+const operational = computed(() => seesSales.value || seesKitchen.value);
 const showAllOrders = ref(false);
 const showAllProducts = ref(false);
 const money = (amount: number) =>
@@ -300,7 +339,7 @@ const servingNote = computed(() =>
         : `${props.servingTime.completed_today} orders completed today`,
 );
 const cards = computed(() => {
-    if (canSell.value) {
+    if (seesSales.value) {
         return [
             {
                 label: 'Paid sales today',
@@ -418,7 +457,7 @@ function refresh() {
     }
 
     router.reload({
-        only: ['stats', 'recentOrders', 'pl', 'servingTime', 'pendingProductBreakdown', 'depositShift', 'shiftChecklist'],
+        only: ['stats', 'recentOrders', 'pl', 'servingTime', 'pendingProductBreakdown', 'depositShift', 'shiftChecklist', 'scheduleToday'],
     });
 }
 onMounted(() => {
@@ -444,7 +483,7 @@ const quickActions = computed<QuickAction[]>(() => {
 list.push({ label: 'POS', icon: ShoppingCart, href: '/pos', primary: true });
 }
 
-    if (canCook.value) {
+    if (seesKitchen.value) {
 list.push({ label: 'Kitchen', icon: ChefHat, href: '/kitchen', primary: !canSell.value });
 }
 
@@ -464,9 +503,11 @@ list.push({ label: 'Reservations', icon: CalendarDays, href: '/reservations' });
 list.push({ label: 'Forecast', icon: CalendarRange, href: '/production-forecast' });
 }
 
-    if (canReport.value) {
+    if (canReport.value || isStaff.value) {
 list.push({ label: 'Reports', icon: BarChart3, href: '/reports' });
 }
+
+    list.push({ label: 'Schedule', icon: CalendarClock, href: '/schedule' });
 
     if (canReport.value) {
 list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
@@ -550,7 +591,6 @@ list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
         <div
             v-if="cards.length"
             class="dashboard-columns"
-            :class="{ 'single-column': !canDeposit && !canReport }"
         >
             <div class="main-column">
                 <section v-if="operational" class="panel">
@@ -564,7 +604,7 @@ list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
                                 >
                             </h2>
                         </div>
-                        <Link v-if="canCook" href="/kitchen" class="text-link"
+                        <Link v-if="seesKitchen" href="/kitchen" class="text-link"
                             >Kitchen
                             <ArrowUpRight :size="15" aria-hidden="true" /></Link
                         ><Link v-else href="/pos" class="text-link"
@@ -705,11 +745,45 @@ list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
                 </section>
             </div>
 
-            <aside
-                v-if="canDeposit || canReport"
-                class="side-column"
-                aria-label="Shift tools and summaries"
-            >
+            <aside class="side-column" aria-label="Shift tools and summaries">
+                <section class="panel schedule-panel">
+                    <div class="panel-heading">
+                        <div>
+                            <p class="eyebrow">TODAY'S SCHEDULE</p>
+                            <h2>
+                                {{
+                                    scheduleToday?.is_open === false
+                                        ? 'Closed today'
+                                        : scheduleToday?.is_open
+                                          ? 'Open today'
+                                          : 'Who is in today'
+                                }}
+                            </h2>
+                        </div>
+                        <CalendarClock :size="20" aria-hidden="true" />
+                    </div>
+                    <p v-if="scheduleToday?.note" class="panel-copy">
+                        {{ scheduleToday.note }}
+                    </p>
+                    <ul v-if="scheduleRows.length" class="schedule-list">
+                        <li v-for="(row, i) in scheduleRows" :key="i">
+                            <span
+                                class="schedule-dot"
+                                :class="`is-${row.type}`"
+                                aria-hidden="true"
+                            />
+                            <strong>{{ row.name }}</strong>
+                            <span>{{ row.label }} · {{ row.hours }}</span>
+                        </li>
+                    </ul>
+                    <p v-else class="panel-copy">
+                        No leave, time out or shifts plotted for today.
+                    </p>
+                    <Link href="/schedule" class="text-link"
+                        >Open the scheduler
+                        <ArrowUpRight :size="16" aria-hidden="true"
+                    /></Link>
+                </section>
                 <section v-if="canDeposit" class="panel deposit-panel">
                     <span class="tool-icon"
                         ><Wallet :size="23" aria-hidden="true"
@@ -761,7 +835,10 @@ list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
                         >Previous snapshots</Link
                     >
                 </section>
-                <section v-if="canCook && canSell" class="panel kitchen-panel">
+                <section
+                    v-if="seesKitchen && seesSales"
+                    class="panel kitchen-panel"
+                >
                     <div class="panel-heading">
                         <h2>Kitchen queue</h2>
                         <ChefHat :size="20" aria-hidden="true" />
@@ -781,7 +858,7 @@ list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
                         </div>
                     </dl>
                     <Link href="/kitchen" class="text-link"
-                        >Manage the queue
+                        >{{ canCook ? 'Manage the queue' : 'View the queue' }}
                         <ArrowUpRight :size="16" aria-hidden="true"
                     /></Link>
                 </section>
@@ -1942,5 +2019,39 @@ td small {
     .spinning {
         animation: none;
     }
+}
+.schedule-list {
+    list-style: none;
+    margin: 0 0 14px;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+}
+.schedule-list li {
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: center;
+    font-size: 13px;
+}
+.schedule-list li span:last-child {
+    grid-column: 2;
+    font-size: 11px;
+    color: #777268;
+}
+.schedule-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #b7ad9c;
+}
+.schedule-dot.is-leave {
+    background: #c3441c;
+}
+.schedule-dot.is-out {
+    background: #d6a531;
+}
+.schedule-dot.is-shift {
+    background: #376229;
 }
 </style>
