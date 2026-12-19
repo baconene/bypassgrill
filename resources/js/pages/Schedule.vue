@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { Head } from '@inertiajs/vue3';
 import {
+    AlertTriangle,
     CalendarClock,
+    CalendarDays,
     ChevronLeft,
     ChevronRight,
+    List,
     Pencil,
     Plus,
     Trash2,
     X,
 } from 'lucide-vue-next';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import api from '@/utils/api';
 
@@ -42,6 +45,13 @@ interface Person {
     id: number;
     name: string;
 }
+interface Summary {
+    from: string;
+    to: string;
+    days: Record<string, DayStatus>;
+    entries: Entry[];
+    roster: Person[];
+}
 
 const typeLabels: Record<EntryType, string> = {
     leave: 'Leave',
@@ -69,6 +79,17 @@ const fmtLong = (s: string) =>
         day: 'numeric',
         year: 'numeric',
     });
+// Compact hours for the roster cells: 10a–6p, 1:30p–3p
+const fmtTimeTiny = (t: string | null) => {
+    if (!t) {
+        return '';
+    }
+
+    const [h, m] = t.split(':').map(Number);
+
+    return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''}${h < 12 ? 'a' : 'p'}`;
+};
+const firstName = (n: string | null) => (n ?? '?').split(' ')[0];
 const fmtShort = (s: string) =>
     parseYmd(s).toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
 const fmtTime = (t: string | null) => {
@@ -104,6 +125,9 @@ const canManageDays = ref(false);
 const me = ref<number | null>(null);
 const selected = ref<string>(today);
 const onlyMine = ref(false);
+const summary = ref<Summary | null>(null);
+// Phones read better as a list; the toggle is there on every screen size
+const view = ref<'month' | 'agenda'>('month');
 
 const load = async () => {
     loading.value = true;
@@ -117,6 +141,7 @@ const load = async () => {
         people.value = data.people;
         canManageDays.value = data.can_manage_days;
         me.value = data.me;
+        summary.value = data.summary ?? null;
     } catch {
         toast.error('Couldn’t load the schedule.');
     } finally {
@@ -193,7 +218,10 @@ const monthCounts = computed(() => {
         closed: inMonth.filter((c) => c.status?.is_open === false).length,
         open: inMonth.filter((c) => c.status?.is_open === true).length,
         leave: entries.value.filter(
-            (e) => e.type === 'leave' && e.start_date.slice(0, 7) <= month.value && e.end_date.slice(0, 7) >= month.value,
+            (e) =>
+                e.type === 'leave' &&
+                e.start_date.slice(0, 7) <= month.value &&
+                e.end_date.slice(0, 7) >= month.value,
         ).length,
     };
 });
@@ -274,10 +302,10 @@ watch(
     },
 );
 
-const openNew = () => {
+const openNew = (prefill: Partial<ReturnType<typeof blank>> = {}) => {
     editingId.value = null;
     errors.value = {};
-    form.value = blank();
+    form.value = { ...blank(), ...prefill };
     formOpen.value = true;
 };
 const openEdit = (e: Entry) => {
@@ -312,7 +340,10 @@ const save = async () => {
 
     try {
         if (editingId.value) {
-            await api.put(`/api/v1/schedule/entries/${editingId.value}`, payload);
+            await api.put(
+                `/api/v1/schedule/entries/${editingId.value}`,
+                payload,
+            );
             toast.success('Schedule updated.');
         } else {
             await api.post('/api/v1/schedule/entries', payload);
@@ -342,8 +373,141 @@ const save = async () => {
     }
 };
 
+// ── Team summary (admins) ────────────────────────────────────────────────────
+const weekDates = computed(() => {
+    if (!summary.value) {
+        return [];
+    }
+
+    const start = parseYmd(summary.value.from);
+
+    return Array.from({ length: 7 }, (_, i) =>
+        ymd(
+            new Date(
+                start.getFullYear(),
+                start.getMonth(),
+                start.getDate() + i,
+            ),
+        ),
+    );
+});
+const summaryOn = (date: string) =>
+    (summary.value?.entries ?? []).filter(
+        (e) => e.start_date <= date && e.end_date >= date,
+    );
+const summaryDay = (date: string) => summary.value?.days[date] ?? null;
+const todayStatus = computed(() => summaryDay(today));
+const workingToday = computed(() =>
+    summaryOn(today).filter((e) => e.type === 'shift'),
+);
+const awayToday = computed(() =>
+    summaryOn(today).filter((e) => e.type !== 'shift'),
+);
+const unplotted = computed(() => {
+    const busy = new Set((summary.value?.entries ?? []).map((e) => e.user_id));
+
+    return (summary.value?.roster ?? []).filter((p) => !busy.has(p.id));
+});
+const coverage = computed(() => {
+    const max = Math.max(1, summary.value?.roster.length ?? 1);
+
+    return weekDates.value.map((date) => {
+        const list = summaryOn(date);
+        const working = list.filter((e) => e.type === 'shift').length;
+        const status = summaryDay(date);
+
+        return {
+            date,
+            status,
+            working,
+            away: list.length - working,
+            fill: Math.min(100, (working / max) * 100),
+            // An open (or undecided) day with nobody plotted to work needs attention
+            gap: status?.is_open !== false && working === 0,
+        };
+    });
+});
+const gapCount = computed(() => coverage.value.filter((c) => c.gap).length);
+const rosterRows = computed(() =>
+    (summary.value?.roster ?? []).map((person) => ({
+        person,
+        cells: weekDates.value.map((date) => ({
+            date,
+            closed: summaryDay(date)?.is_open === false,
+            entries: summaryOn(date).filter((e) => e.user_id === person.id),
+        })),
+    })),
+);
+const weekdayShort = (d: string) =>
+    parseYmd(d).toLocaleDateString('en-PH', { weekday: 'short' });
+const cellLabel = (e: Entry) =>
+    e.type === 'shift'
+        ? `${fmtTimeTiny(e.start_time)}–${fmtTimeTiny(e.end_time)}`
+        : e.start_time
+          ? `Out ${fmtTimeTiny(e.start_time)}`
+          : typeLabels[e.type];
+
+const calendarEl = ref<HTMLElement | null>(null);
+const dayPanelEl = ref<HTMLElement | null>(null);
+// From the summary: show that day in the calendar and bring the day details into view
+const jumpTo = async (date: string) => {
+    if (date.slice(0, 7) !== month.value) {
+        month.value = date.slice(0, 7);
+    }
+
+    selected.value = date;
+    await nextTick();
+    const wide = window.matchMedia('(min-width: 981px)').matches;
+    (wide ? calendarEl.value : dayPanelEl.value)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+    });
+};
+// Tapping a roster cell edits what is there, or plots a shift for that person and day
+const plotCell = (personId: number, date: string, existing: Entry[]) => {
+    if (existing.length) {
+        openEdit(existing[0]);
+
+        return;
+    }
+
+    openNew({
+        user_id: personId,
+        type: 'shift',
+        all_day: false,
+        start_date: date,
+        end_date: date,
+    });
+};
+
+// ── Phone niceties ───────────────────────────────────────────────────────────
+// Swipe the calendar sideways to change month
+let touchX = 0;
+let touchY = 0;
+const onTouchStart = (ev: TouchEvent) => {
+    touchX = ev.touches[0].clientX;
+    touchY = ev.touches[0].clientY;
+};
+const onTouchEnd = (ev: TouchEvent) => {
+    const dx = ev.changedTouches[0].clientX - touchX;
+    const dy = ev.changedTouches[0].clientY - touchY;
+
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        shiftMonth(dx < 0 ? 1 : -1);
+    }
+};
+
+// Agenda: the month's days that have something on them, in order
+const agenda = computed(() =>
+    grid.value.filter((c) => c.inMonth && (c.entries.length || c.status)),
+);
+
 const remove = async (e: Entry) => {
-    if (!confirm(`Remove ${typeLabels[e.type].toLowerCase()} for ${e.user_name}?`)) {
+    if (
+        !confirm(
+            `Remove ${typeLabels[e.type].toLowerCase()} for ${e.user_name}?`,
+        )
+    ) {
         return;
     }
 
@@ -374,18 +538,247 @@ const remove = async (e: Entry) => {
                         >Mark which days the grill is operating.</template
                     >
                     <template v-else
-                        >Admins mark which days the grill is operating.</template
+                        >Admins mark which days the grill is
+                        operating.</template
                     >
                 </p>
             </div>
-            <button type="button" class="primary-action" @click="openNew">
+            <button type="button" class="primary-action" @click="openNew()">
                 <Plus :size="17" aria-hidden="true" />Plot my time
             </button>
         </header>
 
+        <!-- ── Team summary (admins) ─────────────────────────────────── -->
+        <section
+            v-if="summary"
+            class="team-summary"
+            aria-labelledby="summary-title"
+        >
+            <h2 id="summary-title" class="sr-only">Team summary</h2>
+
+            <div class="glance">
+                <article
+                    class="glance-card store"
+                    :class="
+                        todayStatus
+                            ? todayStatus.is_open
+                                ? 'is-open'
+                                : 'is-closed'
+                            : ''
+                    "
+                >
+                    <p>Store today</p>
+                    <strong>{{
+                        todayStatus
+                            ? todayStatus.is_open
+                                ? 'Operating'
+                                : 'Closed'
+                            : 'Not set'
+                    }}</strong>
+                    <span>{{
+                        todayStatus?.note ??
+                        (todayStatus
+                            ? fmtShort(today)
+                            : 'Mark it in the calendar')
+                    }}</span>
+                </article>
+                <article class="glance-card">
+                    <p>Working today</p>
+                    <strong>{{ workingToday.length }}</strong>
+                    <ul v-if="workingToday.length" class="people">
+                        <li
+                            v-for="e in workingToday"
+                            :key="e.id"
+                            class="is-shift"
+                        >
+                            <b>{{ firstName(e.user_name) }}</b>
+                            {{ fmtTimeTiny(e.start_time) }}–{{
+                                fmtTimeTiny(e.end_time)
+                            }}
+                        </li>
+                    </ul>
+                    <span v-else class="warn">Nobody plotted to work</span>
+                </article>
+                <article class="glance-card">
+                    <p>Away today</p>
+                    <strong>{{ awayToday.length }}</strong>
+                    <ul v-if="awayToday.length" class="people">
+                        <li
+                            v-for="e in awayToday"
+                            :key="e.id"
+                            :class="`is-${e.type}`"
+                        >
+                            <b>{{ firstName(e.user_name) }}</b>
+                            {{
+                                e.type === 'leave'
+                                    ? 'Leave'
+                                    : `Out ${e.start_time ? fmtTimeTiny(e.start_time) : ''}`
+                            }}
+                        </li>
+                    </ul>
+                    <span v-else>Everyone's available</span>
+                </article>
+                <article class="glance-card">
+                    <p>Nothing plotted this week</p>
+                    <strong>{{ unplotted.length }}</strong>
+                    <ul v-if="unplotted.length" class="people">
+                        <li v-for="p in unplotted.slice(0, 6)" :key="p.id">
+                            <button
+                                type="button"
+                                class="plot-chip"
+                                :aria-label="`Plot a shift for ${p.name}`"
+                                @click="
+                                    openNew({
+                                        user_id: p.id,
+                                        type: 'shift',
+                                        all_day: false,
+                                        start_date: today,
+                                        end_date: today,
+                                    })
+                                "
+                            >
+                                <Plus :size="11" aria-hidden="true" />{{
+                                    firstName(p.name)
+                                }}
+                            </button>
+                        </li>
+                        <li v-if="unplotted.length > 6" class="more">
+                            +{{ unplotted.length - 6 }}
+                        </li>
+                    </ul>
+                    <span v-else>Everyone has something plotted</span>
+                </article>
+            </div>
+
+            <div class="panel week-panel">
+                <div class="week-head">
+                    <div>
+                        <p class="eyebrow">NEXT 7 DAYS</p>
+                        <h3>Who's on, who's off</h3>
+                    </div>
+                    <p v-if="gapCount" class="gap-note">
+                        <AlertTriangle :size="14" aria-hidden="true" />
+                        {{ gapCount }} day{{ gapCount === 1 ? '' : 's' }} with
+                        nobody working
+                    </p>
+                </div>
+
+                <!-- Coverage strip: tap a day to open it in the calendar -->
+                <div class="coverage" role="list">
+                    <button
+                        v-for="c in coverage"
+                        :key="c.date"
+                        type="button"
+                        role="listitem"
+                        class="cov-day"
+                        :class="{
+                            'is-today': c.date === today,
+                            'is-closed': c.status?.is_open === false,
+                            'has-gap': c.gap,
+                            'is-selected': c.date === selected,
+                        }"
+                        :aria-label="`${fmtLong(c.date)}: ${c.status?.is_open === false ? 'closed' : `${c.working} working, ${c.away} away`}`"
+                        @click="jumpTo(c.date)"
+                    >
+                        <span class="cov-wd">{{
+                            c.date === today ? 'Today' : weekdayShort(c.date)
+                        }}</span>
+                        <span class="cov-num">{{
+                            parseYmd(c.date).getDate()
+                        }}</span>
+                        <template v-if="c.status?.is_open === false">
+                            <span class="cov-closed">Closed</span>
+                        </template>
+                        <template v-else>
+                            <span class="cov-bar" aria-hidden="true"
+                                ><i :style="{ height: `${c.fill}%` }"
+                            /></span>
+                            <span class="cov-count">{{ c.working }} on</span>
+                            <span v-if="c.away" class="cov-away"
+                                >{{ c.away }} off</span
+                            >
+                        </template>
+                    </button>
+                </div>
+
+                <!-- Roster: person × day. Tap a cell to plot or edit -->
+                <div v-if="rosterRows.length" class="roster-scroll">
+                    <table class="roster">
+                        <thead>
+                            <tr>
+                                <th scope="col" class="name-col">Team</th>
+                                <th
+                                    v-for="d in weekDates"
+                                    :key="d"
+                                    scope="col"
+                                    :class="{ 'is-today': d === today }"
+                                >
+                                    {{ weekdayShort(d) }}
+                                    <span>{{ parseYmd(d).getDate() }}</span>
+                                </th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="row in rosterRows" :key="row.person.id">
+                                <th scope="row" class="name-col">
+                                    {{ row.person.name }}
+                                </th>
+                                <td
+                                    v-for="cell in row.cells"
+                                    :key="cell.date"
+                                    :class="{ 'is-closed': cell.closed }"
+                                >
+                                    <button
+                                        type="button"
+                                        class="slot"
+                                        :class="
+                                            cell.entries.length
+                                                ? `is-${cell.entries[0].type}`
+                                                : 'is-empty'
+                                        "
+                                        :aria-label="`${row.person.name}, ${fmtLong(cell.date)}: ${cell.entries.length ? cell.entries.map((e) => `${typeLabels[e.type]} ${entryWhen(e)}`).join(', ') : 'nothing plotted, tap to add a shift'}`"
+                                        @click="
+                                            plotCell(
+                                                row.person.id,
+                                                cell.date,
+                                                cell.entries,
+                                            )
+                                        "
+                                    >
+                                        <template v-if="cell.entries.length">
+                                            {{ cellLabel(cell.entries[0]) }}
+                                            <small
+                                                v-if="cell.entries.length > 1"
+                                                >+{{
+                                                    cell.entries.length - 1
+                                                }}</small
+                                            >
+                                        </template>
+                                        <Plus
+                                            v-else
+                                            :size="13"
+                                            aria-hidden="true"
+                                        />
+                                    </button>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+                <p v-else class="empty">
+                    No one holds a staff, cashier or kitchen role yet, so
+                    there's no roster to show.
+                </p>
+            </div>
+        </section>
+
         <div class="layout">
             <!-- ── Calendar ─────────────────────────────────────────── -->
-            <section class="panel calendar" aria-labelledby="month-title">
+            <section
+                ref="calendarEl"
+                class="panel calendar"
+                aria-labelledby="month-title"
+            >
                 <div class="toolbar">
                     <div class="month-nav">
                         <button
@@ -405,14 +798,39 @@ const remove = async (e: Entry) => {
                         >
                             <ChevronRight :size="18" />
                         </button>
-                        <button type="button" class="ghost-button" @click="goToday">
+                        <button
+                            type="button"
+                            class="ghost-button"
+                            @click="goToday"
+                        >
                             Today
                         </button>
                     </div>
-                    <label class="mine-toggle">
-                        <input v-model="onlyMine" type="checkbox" />
-                        Only mine
-                    </label>
+                    <div class="toolbar-right">
+                        <div class="view-toggle" role="group" aria-label="View">
+                            <button
+                                type="button"
+                                :aria-pressed="view === 'month'"
+                                @click="view = 'month'"
+                            >
+                                <CalendarDays
+                                    :size="14"
+                                    aria-hidden="true"
+                                />Month
+                            </button>
+                            <button
+                                type="button"
+                                :aria-pressed="view === 'agenda'"
+                                @click="view = 'agenda'"
+                            >
+                                <List :size="14" aria-hidden="true" />Agenda
+                            </button>
+                        </div>
+                        <label class="mine-toggle">
+                            <input v-model="onlyMine" type="checkbox" />
+                            Only mine
+                        </label>
+                    </div>
                 </div>
 
                 <ul class="legend" aria-label="Legend">
@@ -423,64 +841,150 @@ const remove = async (e: Entry) => {
                     <li><i class="day-flag is-open" />Operating</li>
                 </ul>
 
-                <div class="grid" :class="{ 'is-loading': loading }">
+                <Transition name="swap" mode="out-in">
                     <div
-                        v-for="w in weekdays"
-                        :key="w"
-                        class="weekday"
-                        aria-hidden="true"
+                        v-if="view === 'month'"
+                        :key="`m-${month}`"
+                        class="grid"
+                        :class="{ 'is-loading': loading }"
+                        @touchstart.passive="onTouchStart"
+                        @touchend.passive="onTouchEnd"
                     >
-                        {{ w }}
+                        <div
+                            v-for="w in weekdays"
+                            :key="w"
+                            class="weekday"
+                            aria-hidden="true"
+                        >
+                            {{ w }}
+                        </div>
+                        <button
+                            v-for="cell in grid"
+                            :key="cell.date"
+                            type="button"
+                            class="cell"
+                            :class="{
+                                'is-out-month': !cell.inMonth,
+                                'is-today': cell.date === today,
+                                'is-selected': cell.date === selected,
+                                'is-closed': cell.status?.is_open === false,
+                                'is-open': cell.status?.is_open === true,
+                            }"
+                            :aria-pressed="cell.date === selected"
+                            :aria-label="`${fmtLong(cell.date)}${cell.status ? (cell.status.is_open ? ', operating' : ', closed') : ''}, ${cell.entries.length} schedule entries`"
+                            @click="selected = cell.date"
+                        >
+                            <span class="cell-top">
+                                <span class="cell-day">{{ cell.day }}</span>
+                                <span
+                                    v-if="cell.status"
+                                    class="cell-flag"
+                                    :class="
+                                        cell.status.is_open
+                                            ? 'is-open'
+                                            : 'is-closed'
+                                    "
+                                    >{{
+                                        cell.status.is_open ? 'Open' : 'Closed'
+                                    }}</span
+                                >
+                            </span>
+                            <span class="cell-entries">
+                                <span
+                                    v-for="e in cell.entries.slice(0, 3)"
+                                    :key="e.id"
+                                    class="entry-chip"
+                                    :class="`is-${e.type}`"
+                                    >{{ e.user_name?.split(' ')[0] }}</span
+                                >
+                                <span
+                                    v-if="cell.entries.length > 3"
+                                    class="entry-more"
+                                    >+{{ cell.entries.length - 3 }}</span
+                                >
+                            </span>
+                            <span class="cell-dots" aria-hidden="true">
+                                <i
+                                    v-for="e in cell.entries.slice(0, 4)"
+                                    :key="e.id"
+                                    class="chip-dot"
+                                    :class="`is-${e.type}`"
+                                />
+                            </span>
+                        </button>
                     </div>
-                    <button
-                        v-for="cell in grid"
-                        :key="cell.date"
-                        type="button"
-                        class="cell"
-                        :class="{
-                            'is-out-month': !cell.inMonth,
-                            'is-today': cell.date === today,
-                            'is-selected': cell.date === selected,
-                            'is-closed': cell.status?.is_open === false,
-                            'is-open': cell.status?.is_open === true,
-                        }"
-                        :aria-pressed="cell.date === selected"
-                        :aria-label="`${fmtLong(cell.date)}${cell.status ? (cell.status.is_open ? ', operating' : ', closed') : ''}, ${cell.entries.length} schedule entries`"
-                        @click="selected = cell.date"
+
+                    <ol
+                        v-else
+                        :key="`a-${month}`"
+                        class="agenda"
+                        :class="{ 'is-loading': loading }"
+                        @touchstart.passive="onTouchStart"
+                        @touchend.passive="onTouchEnd"
                     >
-                        <span class="cell-top">
-                            <span class="cell-day">{{ cell.day }}</span>
-                            <span
-                                v-if="cell.status"
-                                class="cell-flag"
-                                :class="cell.status.is_open ? 'is-open' : 'is-closed'"
-                                >{{ cell.status.is_open ? 'Open' : 'Closed' }}</span
+                        <li v-for="c in agenda" :key="c.date">
+                            <button
+                                type="button"
+                                class="agenda-day"
+                                :class="{
+                                    'is-today': c.date === today,
+                                    'is-selected': c.date === selected,
+                                    'is-closed': c.status?.is_open === false,
+                                }"
+                                @click="selected = c.date"
                             >
-                        </span>
-                        <span class="cell-entries">
-                            <span
-                                v-for="e in cell.entries.slice(0, 3)"
-                                :key="e.id"
-                                class="entry-chip"
-                                :class="`is-${e.type}`"
-                                >{{ e.user_name?.split(' ')[0] }}</span
-                            >
-                            <span
-                                v-if="cell.entries.length > 3"
-                                class="entry-more"
-                                >+{{ cell.entries.length - 3 }}</span
-                            >
-                        </span>
-                        <span class="cell-dots" aria-hidden="true">
-                            <i
-                                v-for="e in cell.entries.slice(0, 4)"
-                                :key="e.id"
-                                class="chip-dot"
-                                :class="`is-${e.type}`"
-                            />
-                        </span>
-                    </button>
-                </div>
+                                <span class="agenda-date">
+                                    <small>{{ weekdayShort(c.date) }}</small>
+                                    <strong>{{ c.day }}</strong>
+                                </span>
+                                <span class="agenda-body">
+                                    <span
+                                        v-if="c.status"
+                                        class="cell-flag"
+                                        :class="
+                                            c.status.is_open
+                                                ? 'is-open'
+                                                : 'is-closed'
+                                        "
+                                        >{{
+                                            c.status.is_open
+                                                ? 'Operating'
+                                                : 'Closed'
+                                        }}{{
+                                            c.status.note
+                                                ? ` · ${c.status.note}`
+                                                : ''
+                                        }}</span
+                                    >
+                                    <span
+                                        v-for="e in c.entries"
+                                        :key="e.id"
+                                        class="agenda-entry"
+                                    >
+                                        <i
+                                            class="chip-dot"
+                                            :class="`is-${e.type}`"
+                                            aria-hidden="true"
+                                        />
+                                        <b>{{ e.user_name }}</b>
+                                        {{ typeLabels[e.type] }} ·
+                                        {{
+                                            e.start_time
+                                                ? `${fmtTime(e.start_time)} – ${fmtTime(e.end_time)}`
+                                                : 'All day'
+                                        }}
+                                    </span>
+                                </span>
+                            </button>
+                        </li>
+                        <li v-if="!agenda.length" class="empty">
+                            Nothing plotted this month yet.
+                        </li>
+                    </ol>
+                </Transition>
+                <p class="swipe-hint" aria-hidden="true">
+                    Swipe to change month
+                </p>
 
                 <p class="month-summary">
                     {{ monthCounts.closed }} closed day{{
@@ -494,7 +998,11 @@ const remove = async (e: Entry) => {
             </section>
 
             <!-- ── Selected day ─────────────────────────────────────── -->
-            <aside class="panel day-panel" aria-labelledby="day-title">
+            <aside
+                ref="dayPanelEl"
+                class="panel day-panel"
+                aria-labelledby="day-title"
+            >
                 <p class="eyebrow">SELECTED DAY</p>
                 <h2 id="day-title">{{ fmtLong(selected) }}</h2>
 
@@ -525,7 +1033,11 @@ const remove = async (e: Entry) => {
 
                 <div v-if="canManageDays" class="day-admin">
                     <p class="field-label">Is the grill operating this day?</p>
-                    <div class="segmented" role="group" aria-label="Operating status">
+                    <div
+                        class="segmented"
+                        role="group"
+                        aria-label="Operating status"
+                    >
                         <button
                             type="button"
                             :aria-pressed="selectedStatus?.is_open === true"
@@ -552,7 +1064,12 @@ const remove = async (e: Entry) => {
                         </button>
                     </div>
                     <label class="field">
-                        <span>Note <small>(optional, saved with the status)</small></span>
+                        <span
+                            >Note
+                            <small
+                                >(optional, saved with the status)</small
+                            ></span
+                        >
                         <input
                             v-model="dayNote"
                             type="text"
@@ -568,13 +1085,21 @@ const remove = async (e: Entry) => {
                 <div class="day-entries">
                     <div class="day-entries-head">
                         <h3>Who's away or working</h3>
-                        <button type="button" class="ghost-button" @click="openNew">
+                        <button
+                            type="button"
+                            class="ghost-button"
+                            @click="openNew()"
+                        >
                             <Plus :size="14" aria-hidden="true" />Add
                         </button>
                     </div>
                     <ul v-if="selectedEntries.length" class="entry-list">
                         <li v-for="e in selectedEntries" :key="e.id">
-                            <i class="chip-dot" :class="`is-${e.type}`" aria-hidden="true" />
+                            <i
+                                class="chip-dot"
+                                :class="`is-${e.type}`"
+                                aria-hidden="true"
+                            />
                             <div class="entry-main">
                                 <strong
                                     >{{ e.user_name }}
@@ -607,117 +1132,186 @@ const remove = async (e: Entry) => {
                             </div>
                         </li>
                     </ul>
-                    <p v-else class="empty">Nobody has plotted anything for this day.</p>
+                    <p v-else class="empty">
+                        Nobody has plotted anything for this day.
+                    </p>
                 </div>
             </aside>
         </div>
 
+        <!-- Thumb-reach add button on phones -->
+        <button
+            type="button"
+            class="fab"
+            aria-label="Plot time"
+            @click="openNew()"
+        >
+            <Plus :size="24" aria-hidden="true" />
+        </button>
+
         <!-- ── Entry form ───────────────────────────────────────────── -->
         <Teleport to="body">
-            <div
-                v-if="formOpen"
-                class="schedule-backdrop"
-                @click.self="formOpen = false"
-            >
-                <form
-                    class="schedule-dialog"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="form-title"
-                    @submit.prevent="save"
-                    @keydown.esc="formOpen = false"
+            <Transition name="sheet">
+                <div
+                    v-if="formOpen"
+                    class="schedule-backdrop"
+                    @click.self="formOpen = false"
                 >
-                    <div class="dialog-head">
-                        <h2 id="form-title">
-                            {{ editingId ? 'Edit schedule' : 'Plot time' }}
-                        </h2>
-                        <button
-                            type="button"
-                            class="icon-button"
-                            aria-label="Close"
-                            @click="formOpen = false"
-                        >
-                            <X :size="18" />
-                        </button>
-                    </div>
+                    <form
+                        class="schedule-dialog"
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="form-title"
+                        @submit.prevent="save"
+                        @keydown.esc="formOpen = false"
+                    >
+                        <div class="dialog-head">
+                            <h2 id="form-title">
+                                {{ editingId ? 'Edit schedule' : 'Plot time' }}
+                            </h2>
+                            <button
+                                type="button"
+                                class="icon-button"
+                                aria-label="Close"
+                                @click="formOpen = false"
+                            >
+                                <X :size="18" />
+                            </button>
+                        </div>
 
-                    <label v-if="canManageDays" class="field">
-                        <span>Person</span>
-                        <select v-model.number="form.user_id">
-                            <option v-for="p in people" :key="p.id" :value="p.id">
-                                {{ p.name }}{{ p.id === me ? ' (you)' : '' }}
-                            </option>
-                        </select>
-                    </label>
-
-                    <fieldset class="type-grid">
-                        <legend class="field-label">What is it?</legend>
-                        <label
-                            v-for="t in (['leave', 'out', 'shift'] as EntryType[])"
-                            :key="t"
-                            class="type-option"
-                            :class="[`is-${t}`, { 'is-on': form.type === t }]"
-                        >
-                            <input v-model="form.type" type="radio" :value="t" class="sr-only" />
-                            <strong>{{ typeLabels[t] }}</strong>
-                            <small>{{ typeHints[t] }}</small>
+                        <label v-if="canManageDays" class="field">
+                            <span>Person</span>
+                            <select v-model.number="form.user_id">
+                                <option
+                                    v-for="p in people"
+                                    :key="p.id"
+                                    :value="p.id"
+                                >
+                                    {{ p.name
+                                    }}{{ p.id === me ? ' (you)' : '' }}
+                                </option>
+                            </select>
                         </label>
-                    </fieldset>
 
-                    <div class="field-row">
-                        <label class="field">
-                            <span>From</span>
-                            <input v-model="form.start_date" type="date" required />
+                        <fieldset class="type-grid">
+                            <legend class="field-label">What is it?</legend>
+                            <label
+                                v-for="t in [
+                                    'leave',
+                                    'out',
+                                    'shift',
+                                ] as EntryType[]"
+                                :key="t"
+                                class="type-option"
+                                :class="[
+                                    `is-${t}`,
+                                    { 'is-on': form.type === t },
+                                ]"
+                            >
+                                <input
+                                    v-model="form.type"
+                                    type="radio"
+                                    :value="t"
+                                    class="sr-only"
+                                />
+                                <strong>{{ typeLabels[t] }}</strong>
+                                <small>{{ typeHints[t] }}</small>
+                            </label>
+                        </fieldset>
+
+                        <div class="field-row">
+                            <label class="field">
+                                <span>From</span>
+                                <input
+                                    v-model="form.start_date"
+                                    type="date"
+                                    required
+                                />
+                            </label>
+                            <label class="field">
+                                <span>To</span>
+                                <input
+                                    v-model="form.end_date"
+                                    type="date"
+                                    :min="form.start_date"
+                                    required
+                                />
+                                <em v-if="errors.end_date" class="error">{{
+                                    errors.end_date
+                                }}</em>
+                            </label>
+                        </div>
+
+                        <label v-if="form.type !== 'shift'" class="check">
+                            <input v-model="form.all_day" type="checkbox" />
+                            All day
                         </label>
+                        <div v-if="!form.all_day" class="field-row">
+                            <label class="field">
+                                <span>{{
+                                    form.type === 'shift'
+                                        ? 'Starts'
+                                        : 'Out from'
+                                }}</span>
+                                <input
+                                    v-model="form.start_time"
+                                    type="time"
+                                    required
+                                />
+                                <em v-if="errors.start_time" class="error">{{
+                                    errors.start_time
+                                }}</em>
+                            </label>
+                            <label class="field">
+                                <span>{{
+                                    form.type === 'shift' ? 'Ends' : 'Back at'
+                                }}</span>
+                                <input
+                                    v-model="form.end_time"
+                                    type="time"
+                                    required
+                                />
+                                <em v-if="errors.end_time" class="error">{{
+                                    errors.end_time
+                                }}</em>
+                            </label>
+                        </div>
+
                         <label class="field">
-                            <span>To</span>
+                            <span>Note <small>(optional)</small></span>
                             <input
-                                v-model="form.end_date"
-                                type="date"
-                                :min="form.start_date"
-                                required
+                                v-model="form.note"
+                                type="text"
+                                maxlength="255"
+                                placeholder="e.g. Family event, doctor's appointment"
                             />
-                            <em v-if="errors.end_date" class="error">{{ errors.end_date }}</em>
                         </label>
-                    </div>
 
-                    <label v-if="form.type !== 'shift'" class="check">
-                        <input v-model="form.all_day" type="checkbox" />
-                        All day
-                    </label>
-                    <div v-if="!form.all_day" class="field-row">
-                        <label class="field">
-                            <span>{{ form.type === 'shift' ? 'Starts' : 'Out from' }}</span>
-                            <input v-model="form.start_time" type="time" required />
-                            <em v-if="errors.start_time" class="error">{{ errors.start_time }}</em>
-                        </label>
-                        <label class="field">
-                            <span>{{ form.type === 'shift' ? 'Ends' : 'Back at' }}</span>
-                            <input v-model="form.end_time" type="time" required />
-                            <em v-if="errors.end_time" class="error">{{ errors.end_time }}</em>
-                        </label>
-                    </div>
-
-                    <label class="field">
-                        <span>Note <small>(optional)</small></span>
-                        <input
-                            v-model="form.note"
-                            type="text"
-                            maxlength="255"
-                            placeholder="e.g. Family event, doctor's appointment"
-                        />
-                    </label>
-
-                    <div class="dialog-actions">
-                        <button type="button" class="ghost-button" @click="formOpen = false">
-                            Cancel
-                        </button>
-                        <button type="submit" class="primary-action" :disabled="saving">
-                            {{ saving ? 'Saving…' : editingId ? 'Save changes' : 'Add to schedule' }}
-                        </button>
-                    </div>
-                </form>
-            </div>
+                        <div class="dialog-actions">
+                            <button
+                                type="button"
+                                class="ghost-button"
+                                @click="formOpen = false"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="submit"
+                                class="primary-action"
+                                :disabled="saving"
+                            >
+                                {{
+                                    saving
+                                        ? 'Saving…'
+                                        : editingId
+                                          ? 'Save changes'
+                                          : 'Add to schedule'
+                                }}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </Transition>
         </Teleport>
     </div>
 </template>
@@ -968,7 +1562,11 @@ input[type='checkbox'] {
     background: #f1f7ed;
 }
 .cell.is-closed {
-    background: repeating-linear-gradient(-45deg, #efe9df 0 6px, #e7e0d4 6px 12px);
+    background: repeating-linear-gradient(
+        -45deg,
+        #efe9df 0 6px,
+        #e7e0d4 6px 12px
+    );
 }
 .cell.is-selected {
     border-color: #c3441c;
@@ -1309,9 +1907,535 @@ input[type='checkbox'] {
     margin-top: 4px;
 }
 
+/* ── Team summary ── */
+.team-summary {
+    display: grid;
+    gap: 14px;
+    margin-bottom: 22px;
+}
+.glance {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+.glance-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid #ded7cb;
+    border-radius: 8px;
+    background: #fffcf6;
+    animation: rise 0.35s ease both;
+}
+.glance-card:nth-child(2) {
+    animation-delay: 0.05s;
+}
+.glance-card:nth-child(3) {
+    animation-delay: 0.1s;
+}
+.glance-card:nth-child(4) {
+    animation-delay: 0.15s;
+}
+@keyframes rise {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+.glance-card p {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: #68665f;
+}
+.glance-card > strong {
+    font-size: 30px;
+    font-weight: 850;
+    letter-spacing: -1px;
+    line-height: 1.1;
+}
+.glance-card > span {
+    font-size: 11px;
+    color: #777268;
+}
+.glance-card .warn {
+    color: #a03015;
+    font-weight: 700;
+}
+.glance-card.store.is-open {
+    background: #e7f1e2;
+    border-color: #b9d3ad;
+}
+.glance-card.store.is-open > strong {
+    color: #2b4e1f;
+}
+.glance-card.store.is-closed {
+    background: #24231e;
+    border-color: #24231e;
+    color: #f6f2e9;
+}
+.glance-card.store.is-closed p,
+.glance-card.store.is-closed > span {
+    color: #c3bfb3;
+}
+.people {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    list-style: none;
+    margin: 2px 0 0;
+    padding: 0;
+}
+.people li {
+    padding: 3px 7px;
+    border-radius: 99px;
+    background: #f3ede3;
+    font-size: 11px;
+    color: #4d4b44;
+    white-space: nowrap;
+}
+.people li.is-shift {
+    background: #e7f1e2;
+    color: #2b4e1f;
+}
+.people li.is-leave {
+    background: #fbe9e4;
+    color: #8f2c10;
+}
+.people li.is-out {
+    background: #fbf1d8;
+    color: #6e5210;
+}
+.people li.more {
+    background: none;
+    color: #777268;
+}
+.people li:has(.plot-chip) {
+    padding: 0;
+    background: none;
+}
+.plot-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 8px;
+    border: 1px dashed #c9bfae;
+    border-radius: 99px;
+    background: #fff;
+    font-size: 11px;
+    font-weight: 700;
+}
+.plot-chip:hover {
+    border-color: #c3441c;
+    color: #ad3b19;
+}
+
+.week-panel {
+    display: grid;
+    gap: 14px;
+}
+.week-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.week-head h3 {
+    margin-top: 6px;
+    font-size: 18px;
+    font-weight: 800;
+    letter-spacing: -0.4px;
+}
+.gap-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 99px;
+    background: #fbe9e4;
+    color: #8f2c10;
+    font-size: 11px;
+    font-weight: 800;
+}
+
+.coverage {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 8px;
+}
+.cov-day {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+    gap: 4px;
+    min-width: 0;
+    padding: 10px 4px;
+    border: 1px solid #ece5da;
+    border-radius: 8px;
+    background: #fff;
+    transition:
+        transform 0.15s,
+        border-color 0.15s;
+}
+.cov-day:hover {
+    border-color: #d4cdbf;
+    transform: translateY(-2px);
+}
+.cov-day:active {
+    transform: scale(0.97);
+}
+.cov-day.is-selected {
+    border-color: #c3441c;
+    box-shadow: 0 0 0 2px #c3441c33;
+}
+.cov-day.is-today .cov-num {
+    background: #c3441c;
+    color: #fff;
+}
+.cov-day.is-closed {
+    background: repeating-linear-gradient(
+        -45deg,
+        #efe9df 0 6px,
+        #e7e0d4 6px 12px
+    );
+}
+.cov-day.has-gap {
+    border-color: #e7b3a3;
+    background: #fdf3ef;
+}
+.cov-wd {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+    text-transform: uppercase;
+    color: #777268;
+}
+.cov-num {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    font-size: 15px;
+    font-weight: 850;
+}
+.cov-bar {
+    display: flex;
+    align-items: flex-end;
+    width: 10px;
+    height: 34px;
+    border-radius: 99px;
+    background: #ece5da;
+    overflow: hidden;
+}
+.cov-bar i {
+    display: block;
+    width: 100%;
+    background: #376229;
+    border-radius: inherit;
+    animation: fill-up 0.6s 0.2s ease-out both;
+    transform-origin: bottom;
+}
+@keyframes fill-up {
+    from {
+        transform: scaleY(0);
+    }
+}
+.cov-day.has-gap .cov-count {
+    color: #a03015;
+}
+.cov-count {
+    font-size: 11px;
+    font-weight: 800;
+    color: #2b4e1f;
+}
+.cov-away {
+    font-size: 10px;
+    color: #8f2c10;
+}
+.cov-closed {
+    margin-top: 8px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: #24231e;
+    color: #f6f2e9;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+}
+
+.roster-scroll {
+    overflow-x: auto;
+    border: 1px solid #ece5da;
+    border-radius: 8px;
+    -webkit-overflow-scrolling: touch;
+}
+.roster {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 12px;
+}
+.roster th,
+.roster td {
+    padding: 5px;
+    border-bottom: 1px solid #f0ebe1;
+    text-align: center;
+}
+.roster tr:last-child th,
+.roster tr:last-child td {
+    border-bottom: 0;
+}
+.roster thead th {
+    padding: 9px 5px;
+    background: #f9f5ee;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: #777268;
+    white-space: nowrap;
+}
+.roster thead th span {
+    color: #24231e;
+}
+.roster thead th.is-today {
+    color: #ad3b19;
+}
+.roster thead th.is-today span {
+    color: #ad3b19;
+}
+.name-col {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    min-width: 116px;
+    max-width: 150px;
+    padding-left: 12px !important;
+    background: #fffcf6;
+    text-align: left !important;
+    font-weight: 800;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    box-shadow: 1px 0 0 #ece5da;
+}
+.roster thead .name-col {
+    background: #f9f5ee;
+}
+.roster td.is-closed {
+    background: repeating-linear-gradient(
+        -45deg,
+        #f6f1e8 0 5px,
+        #efe9df 5px 10px
+    );
+}
+.slot {
+    display: grid;
+    place-items: center;
+    width: 100%;
+    min-width: 66px;
+    min-height: 38px;
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 800;
+    line-height: 1.2;
+    white-space: nowrap;
+    transition:
+        transform 0.12s,
+        background 0.15s;
+}
+.slot:active {
+    transform: scale(0.94);
+}
+.slot small {
+    font-size: 9px;
+    opacity: 0.75;
+}
+.slot.is-shift {
+    background: #e7f1e2;
+    color: #2b4e1f;
+    border-color: #c9dfbf;
+}
+.slot.is-leave {
+    background: #fbe9e4;
+    color: #8f2c10;
+    border-color: #f0c9bd;
+}
+.slot.is-out {
+    background: #fbf1d8;
+    color: #6e5210;
+    border-color: #ecd9a6;
+}
+.slot.is-empty {
+    color: #c9bfae;
+    background: transparent;
+    border-style: dashed;
+    border-color: #e6dfd2;
+}
+.slot.is-empty:hover {
+    color: #c3441c;
+    border-color: #c3441c;
+    background: #fff;
+}
+
+/* View toggle + agenda */
+.toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+.view-toggle {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 99px;
+    background: #efe9df;
+}
+.view-toggle button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 32px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 99px;
+    background: transparent;
+    font-size: 11px;
+    font-weight: 800;
+    color: #68665f;
+}
+.view-toggle button[aria-pressed='true'] {
+    background: #fff;
+    color: #24231e;
+    box-shadow: 0 1px 3px #24231e22;
+}
+.agenda {
+    display: grid;
+    gap: 8px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    transition: opacity 0.2s;
+}
+.agenda.is-loading {
+    opacity: 0.5;
+}
+.agenda-day {
+    display: grid;
+    grid-template-columns: 50px minmax(0, 1fr);
+    gap: 12px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid #ece5da;
+    border-radius: 8px;
+    background: #fff;
+    text-align: left;
+}
+.agenda-day.is-selected {
+    border-color: #c3441c;
+    box-shadow: 0 0 0 2px #c3441c33;
+}
+.agenda-day.is-closed {
+    background: #f6f1e8;
+}
+.agenda-date {
+    display: grid;
+    justify-items: center;
+    align-content: start;
+}
+.agenda-date small {
+    font-size: 10px;
+    font-weight: 800;
+    text-transform: uppercase;
+    color: #777268;
+}
+.agenda-date strong {
+    font-size: 20px;
+    font-weight: 850;
+}
+.agenda-day.is-today .agenda-date strong {
+    color: #c3441c;
+}
+.agenda-body {
+    display: grid;
+    gap: 5px;
+    min-width: 0;
+    align-content: center;
+}
+.agenda-body .cell-flag {
+    justify-self: start;
+}
+.agenda-entry {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: #4d4b44;
+}
+.swipe-hint {
+    display: none;
+}
+.swap-enter-active,
+.swap-leave-active {
+    transition:
+        opacity 0.18s,
+        transform 0.18s;
+}
+.swap-enter-from {
+    opacity: 0;
+    transform: translateX(10px);
+}
+.swap-leave-to {
+    opacity: 0;
+    transform: translateX(-10px);
+}
+
+/* Floating add button (phones only) */
+.fab {
+    display: none;
+}
+
+/* Bottom sheet transition for the form */
+.sheet-enter-active,
+.sheet-leave-active {
+    transition: opacity 0.2s;
+}
+.sheet-enter-active .schedule-dialog,
+.sheet-leave-active .schedule-dialog {
+    transition: transform 0.25s cubic-bezier(0.3, 0.9, 0.4, 1);
+}
+.sheet-enter-from,
+.sheet-leave-to {
+    opacity: 0;
+}
+.sheet-enter-from .schedule-dialog,
+.sheet-leave-to .schedule-dialog {
+    transform: translateY(24px);
+}
+
+@media (max-width: 1100px) {
+    .glance {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 @media (max-width: 980px) {
     .layout {
         grid-template-columns: 1fr;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .glance-card,
+    .cov-bar i {
+        animation: none;
     }
 }
 @media (max-width: 640px) {
@@ -1352,6 +2476,118 @@ input[type='checkbox'] {
     .cell-dots .chip-dot {
         width: 6px;
         height: 6px;
+    }
+
+    /* Summary on phones */
+    .glance {
+        gap: 8px;
+    }
+    .glance-card {
+        padding: 12px;
+    }
+    .glance-card > strong {
+        font-size: 24px;
+    }
+    .coverage {
+        display: flex;
+        overflow-x: auto;
+        scroll-snap-type: x proximity;
+        margin: 0 -14px;
+        padding: 2px 14px 6px;
+        scrollbar-width: none;
+    }
+    .coverage::-webkit-scrollbar {
+        display: none;
+    }
+    .cov-day {
+        flex: 0 0 64px;
+        scroll-snap-align: start;
+    }
+    .roster-scroll {
+        margin: 0 -14px;
+        border-radius: 0;
+        border-left: 0;
+        border-right: 0;
+    }
+    .name-col {
+        min-width: 92px;
+        max-width: 110px;
+    }
+    .slot {
+        min-width: 60px;
+        min-height: 42px;
+    }
+
+    /* Calendar on phones */
+    .page-heading .primary-action {
+        display: none;
+    }
+    .toolbar-right {
+        width: 100%;
+        justify-content: space-between;
+    }
+    .swipe-hint {
+        display: block;
+        margin-top: 8px;
+        text-align: center;
+        font-size: 10px;
+        color: #a8a192;
+    }
+    .fab {
+        position: fixed;
+        right: 18px;
+        bottom: calc(18px + env(safe-area-inset-bottom));
+        z-index: 40;
+        display: grid;
+        place-items: center;
+        width: 58px;
+        height: 58px;
+        border: 0;
+        border-radius: 50%;
+        background: #c3441c;
+        color: #fff;
+        box-shadow: 0 12px 24px -6px #c3441caa;
+        transition: transform 0.15s;
+    }
+    .fab:active {
+        transform: scale(0.92);
+    }
+    .schedule-page {
+        padding-bottom: 96px;
+    }
+
+    /* The form becomes a bottom sheet */
+    .schedule-backdrop {
+        place-items: end stretch;
+        padding: 0;
+    }
+    .schedule-dialog {
+        width: 100%;
+        max-height: 92vh;
+        padding: 12px 18px calc(18px + env(safe-area-inset-bottom));
+        border-radius: 18px 18px 0 0;
+    }
+    .schedule-dialog::before {
+        content: '';
+        justify-self: center;
+        width: 40px;
+        height: 4px;
+        border-radius: 99px;
+        background: #d4cdbf;
+    }
+    .sheet-enter-from .schedule-dialog,
+    .sheet-leave-to .schedule-dialog {
+        transform: translateY(100%);
+    }
+    .dialog-actions {
+        position: sticky;
+        bottom: 0;
+        background: #fffcf6;
+        padding-top: 8px;
+    }
+    .dialog-actions button {
+        flex: 1;
+        justify-content: center;
     }
     .type-grid {
         grid-template-columns: 1fr;

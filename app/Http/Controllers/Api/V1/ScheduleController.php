@@ -51,7 +51,42 @@ class ScheduleController extends Controller
                 : [['id' => $user->id, 'name' => $user->name]],
             'can_manage_days' => $this->isAdmin($user),
             'me' => $user->id,
+            // Admins land on a team overview of the next seven days, whatever month the calendar shows
+            'summary' => $this->isAdmin($user) ? $this->weekSummary() : null,
         ]);
+    }
+
+    /** Today and the six days after it: operating status, every entry, and the team on the roster. */
+    private function weekSummary(): array
+    {
+        $from = CarbonImmutable::today();
+        $to = $from->addDays(6);
+
+        $days = OperatingDay::whereBetween('date', [$from->toDateString(), $to->toDateString()])
+            ->get()
+            ->mapWithKeys(fn (OperatingDay $d) => [substr((string) $d->date, 0, 10) => ['is_open' => $d->is_open, 'note' => $d->note]]);
+
+        $entries = StaffSchedule::with('user:id,name')
+            ->whereDate('start_date', '<=', $to->toDateString())
+            ->whereDate('end_date', '>=', $from->toDateString())
+            ->orderBy('start_time')
+            ->get();
+
+        // The roster is everyone in a store role, plus anyone (an admin, say) who plotted time this week
+        $roster = User::whereHas('roles', fn ($q) => $q->whereIn('name', ['staff', 'cashier', 'kitchen']))->get(['id', 'name'])
+            ->merge($entries->pluck('user')->filter())
+            ->unique('id')
+            ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
+            ->map(fn (User $u) => ['id' => $u->id, 'name' => $u->name])
+            ->values();
+
+        return [
+            'from' => $from->toDateString(),
+            'to' => $to->toDateString(),
+            'days' => $days,
+            'entries' => $entries->map(fn (StaffSchedule $e) => $this->format($e))->values(),
+            'roster' => $roster,
+        ];
     }
 
     public function storeEntry(Request $request): JsonResponse

@@ -160,6 +160,34 @@ class SchedulerAndStaffRoleTest extends TestCase
         $this->deleteJson("/api/v1/schedule/entries/{$mine}")->assertNoContent();
     }
 
+    public function test_admins_get_a_seven_day_team_summary_and_staff_do_not(): void
+    {
+        $this->travelTo('2027-03-15 09:00:00');
+        $cook = User::factory()->create(['name' => 'Cora Cook']);
+        $cook->assignRole(Role::findOrCreate('kitchen', 'web'));
+        $outsider = User::factory()->create(['name' => 'No Role']);
+
+        $this->actingAs($this->staff)->postJson('/api/v1/schedule/entries', [
+            'type' => 'shift', 'start_date' => '2027-03-15', 'end_date' => '2027-03-15', 'start_time' => '10:00', 'end_time' => '18:00',
+        ])->assertCreated();
+        // Outside the seven days: left out of the summary
+        $this->postJson('/api/v1/schedule/entries', [
+            'type' => 'leave', 'start_date' => '2027-03-25', 'end_date' => '2027-03-26',
+        ])->assertCreated();
+        $this->assertNull($this->getJson('/api/v1/schedule')->json('summary'));
+
+        $this->actingAs($this->admin)->putJson('/api/v1/schedule/days/2027-03-16', ['is_open' => false, 'note' => 'Repairs'])->assertOk();
+        // The calendar can show another month; the summary still covers today onwards
+        $summary = $this->getJson('/api/v1/schedule?month=2027-06')->assertOk()->json('summary');
+
+        $this->assertSame(['2027-03-15', '2027-03-21'], [$summary['from'], $summary['to']]);
+        $this->assertFalse($summary['days']['2027-03-16']['is_open']);
+        $this->assertCount(1, $summary['entries']);
+        $this->assertSame('shift', $summary['entries'][0]['type']);
+        $this->assertSame(['Cora Cook', 'Sam Staff'], array_column($summary['roster'], 'name'));
+        $this->assertNotContains($outsider->id, array_column($summary['roster'], 'id'));
+    }
+
     public function test_guests_cannot_see_the_schedule(): void
     {
         $this->getJson('/api/v1/schedule')->assertUnauthorized();
