@@ -1519,13 +1519,32 @@ button:disabled {
     gap: 6px;
     min-height: 34px;
     padding: 7px 11px;
-    border: 1px solid #d4cdbf;
+    border: 1px solid #24231e;
     border-radius: 4px;
-    background: transparent;
+    background: #24231e;
+    color: #f6f2e9;
     font-size: 11px;
     font-weight: 700;
+    box-shadow: 0 4px 10px -6px rgba(36, 35, 30, 0.6);
+    transition:
+        background 0.15s,
+        transform 0.1s;
 }
 .ghost-button:hover {
+    background: #3a3832;
+}
+.ghost-button:active,
+.icon-button:active {
+    transform: scale(0.95);
+}
+/* Cancel beside the orange save stays quiet */
+.dialog-actions .ghost-button {
+    background: transparent;
+    color: #24231e;
+    border-color: #d4cdbf;
+    box-shadow: none;
+}
+.dialog-actions .ghost-button:hover {
     background: #f3ede3;
 }
 .icon-button {
@@ -1533,16 +1552,26 @@ button:disabled {
     place-items: center;
     width: 34px;
     height: 34px;
-    border: 1px solid #d4cdbf;
+    border: 1px solid #24231e;
     border-radius: 4px;
-    background: #fffcf6;
+    background: #24231e;
+    color: #f6f2e9;
+    box-shadow: 0 4px 10px -6px rgba(36, 35, 30, 0.6);
+    transition:
+        background 0.15s,
+        transform 0.1s;
 }
 .icon-button:hover {
-    background: #fff;
+    background: #3a3832;
+}
+.icon-button.danger {
+    border-color: #c3441c;
+    background: #c3441c;
+    color: #fff;
+    box-shadow: 0 4px 10px -6px rgba(195, 68, 28, 0.7);
 }
 .icon-button.danger:hover {
-    color: #a03015;
-    border-color: #edc4b7;
+    background: #a73513;
 }
 
 .layout {
@@ -1816,24 +1845,42 @@ input[type='checkbox'] {
 .segmented {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    border: 1px solid #d4cdbf;
-    border-radius: 5px;
-    overflow: hidden;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 7px;
+    background: #24231e;
 }
 .segmented button {
     min-height: 40px;
     border: 0;
-    border-right: 1px solid #d4cdbf;
-    background: #fff;
+    border-radius: 4px;
+    background: transparent;
+    color: #d8d0c2;
     font-size: 12px;
     font-weight: 800;
+    transition:
+        background 0.15s,
+        color 0.15s;
 }
-.segmented button:last-child {
-    border-right: 0;
+.segmented button:hover:not(:disabled) {
+    background: #3a3832;
+    color: #fff;
 }
 .segmented button[aria-pressed='true'] {
-    background: #24231e;
-    color: #f6f2e9;
+    background: #c3441c;
+    color: #fff;
+    opacity: 1;
+    box-shadow: 0 4px 10px -4px rgba(195, 68, 28, 0.8);
+}
+/* Operating = green, Closed = orange, Not set = cream */
+.segmented button:nth-child(1)[aria-pressed='true'] {
+    background: #376229;
+    box-shadow: 0 4px 10px -4px rgba(55, 98, 41, 0.8);
+}
+.segmented button:nth-child(3)[aria-pressed='true'] {
+    background: #f6f2e9;
+    color: #24231e;
+    box-shadow: none;
 }
 .field {
     display: grid;
