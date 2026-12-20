@@ -34,28 +34,67 @@ const rows=[
  ['febTarget','February restock budget'],['gap','New cash needed for full restock',true]
 ];
 if(typeof module==='object'&&module.exports){module.exports={defaults,forecast};return;}
-const money = new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
-const el=(tag,text,style)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(style)node.className=style;return node;};
-const form=document.getElementById('assumptions'), fields=document.getElementById('fields');
-const controls=new Map();
-for(const [key,label,value,max=10000000] of inputs){
- const field=el('input');field.type='number';field.step='0.01';field.min='0';field.max=String(max);field.defaultValue=String(value);field.name=key;
- const wrapper=el('label',label);wrapper.append(field);fields.append(wrapper);controls.set(key,field);
+const labels={closed:['Stay closed','Conservative sales'],holiday:['Stay closed','Holiday sales uplift'],open:['Open Dec 26–27','Conservative sales']};
+const areas=[
+ ['February reopening',['febTarget','febInstal','febOther'],true],
+ ['December sales and platter collections',['opening','dec20','dec26','dec27','uplift','dec24','dec31']],
+ ['December restocking and staffing',['first','second','pay20','payWeekend','payPlatter24','payPlatter31','extraOpen']],
+ ['January bills and overdue balances',['janInstal','overdue','janRent','janPay','janOther']]
+];
+const get=id=>document.getElementById(id);
+const el=(tag,text,klass)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(klass)n.className=klass;return n;};
+const money=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
+const fmt=n=>money.format(n===0?0:n);
+const color=n=>n<0?'negative':n>0?'positive':'';
+const form=get('assumptions'), decision=get('decision'), status=get('status'), controls=new Map(), planNodes=new Map();
+let selected='open', latest={}, timer;
+function say(message){clearTimeout(timer);status.textContent='';timer=setTimeout(()=>{status.textContent=message;},120);}
+for(const [key] of scenarios){
+ const [name,note]=labels[key], label=el('label',undefined,'plan'), radio=el('input'), amt=el('span',undefined,'number'), small=el('small','For February stock','plan-note');
+ radio.type='radio';radio.name='scenario';radio.value=key;radio.checked=key===selected;radio.setAttribute('aria-label',name+', '+note);
+ radio.addEventListener('change',()=>{if(radio.checked){selected=key;render(true);}});
+ label.append(radio,el('strong',name),el('small',note),amt,small);get('plans').append(label);planNodes.set(key,amt);
 }
-const cards=document.getElementById('cards'), breakdown=document.getElementById('breakdown'), status=document.getElementById('update');
-const tone=n=>n<0?'negative':n>0?'positive':'';
-function render(){
+const defs=new Map(inputs.map(x=>[x[0],x]));
+for(const [title,keys,open] of areas){
+ const group=el('details',undefined,'group');group.open=Boolean(open);const fields=el('div',undefined,'fields');
+ for(const key of keys){
+  const [,label,value,max=10000000]=defs.get(key), field=el('input'), wrapper=el('label',label,'field');
+  field.type='number';field.step='0.01';field.min='0';field.max=String(max);field.defaultValue=String(value);field.name=key;
+  wrapper.append(field);fields.append(wrapper);controls.set(key,field);
+ }
+ group.append(el('summary',title),fields);get('groups').append(group);
+}
+function render(announce=false){
  const data=Object.fromEntries(inputs.map(([k,,fallback,max=10000000])=>{const value=controls.get(k).valueAsNumber;return [k,Number.isFinite(value)?Math.min(max,Math.max(0,value)):fallback];}));
- const results=scenarios.map(([key])=>forecast(data,key));
- cards.replaceChildren(...results.map((v,i)=>{
-  const card=el('article',undefined,'card');card.append(el('h3',scenarios[i][1]),el('strong',money.format(v.available),'number '+tone(v.available)),
-   el('small',v.gap>0?money.format(v.gap)+' more needed to cover bills and the full restock.':'The full restock fits after listed bills.'));return card;
- }));
- breakdown.replaceChildren(...rows.map(([key,label,total])=>{
+ latest=Object.fromEntries(scenarios.map(([key])=>[key,forecast(data,key)]));
+ for(const [key,amount] of planNodes){amount.textContent=fmt(latest[key].available);amount.className='number '+color(latest[key].available);}
+ const r=latest[selected], target=r.febTarget, targetMet=r.gap===0;
+ const headline=el('div');
+ headline.append(el('p',labels[selected].join(' · '),'eyebrow'),el('strong',fmt(r.available),'number hero-number '+color(r.available)),el('p','Available for February opening stock','hero-label'));
+ const message=r.afterFeb<0 ? fmt(-r.afterFeb)+' still needed for listed bills before buying stock.' :
+   targetMet ? 'The '+fmt(target)+' restock fits after the listed reserves.' : fmt(r.gap)+' short of the '+fmt(target)+' restock budget.';
+ headline.append(el('p',message,'decision-state '+(targetMet?'positive':'negative')));
+ if(target>0){const bar=el('progress',undefined,'meter');bar.max=target;bar.value=Math.min(target,r.available);bar.setAttribute('aria-label','Share of February restock budget covered');headline.append(bar,el('small',Math.min(100,Math.round(100*r.available/target))+'% of the restock budget covered'));}
+ const steps=el('dl',undefined,'steps');
+ for(const [label,value] of [['Cash entering January',r.janOpening],['January bills and overdue',r.afterJan-r.janOpening],['February reserves',r.afterFeb-r.afterJan],['Cash after listed bills',r.afterFeb]]){
+  const line=el('div');line.append(el('dt',label),el('dd',fmt(value),'number '+color(value)));steps.append(line);
+ }
+ decision.replaceChildren(headline,steps);
+ get('input-result').replaceChildren(el('span',labels[selected].join(' · ')),el('strong',fmt(r.available)+' available for stock','number '+color(r.available)));
+ get('breakdown').replaceChildren(...rows.map(([key,label,total])=>{
   const row=el('tr',undefined,total?'total':'');const th=el('th',label);th.scope='row';row.append(th);
-  for(const rs of results)row.append(el('td',money.format(rs[key]),total?tone(rs[key]):''));return row;
+  for(const [k] of scenarios){const n=latest[k][key];row.append(el('td',fmt(n),total?color(n):''));}return row;
  }));
- status.textContent='Open Dec 26 to 27: '+money.format(results[2].available)+' available for February stock.';
+ if(announce)say(labels[selected].join(', ')+': '+fmt(r.available)+' available for February stock. '+message);
 }
-form.addEventListener('input',render);form.addEventListener('submit',e=>e.preventDefault());form.addEventListener('reset',()=>setTimeout(render,0));render();
+form.addEventListener('input',()=>render(true));form.addEventListener('submit',e=>e.preventDefault());form.addEventListener('reset',()=>setTimeout(()=>render(true),0));
+const copy=get('copy');
+if(!navigator.clipboard?.writeText)copy.hidden=true;
+copy.addEventListener('click',async()=>{
+ const r=latest[selected], summary=['Bypass Grill: January hiatus and February reopening',labels[selected].join(' / '),'After January bills: '+fmt(r.afterJan),'February reserves: '+fmt(-r.febInstal-r.febOther),'Available for February stock: '+fmt(r.available),'Extra cash needed for full restock: '+fmt(r.gap),'Planning estimate, not live ledger figures.'].join('\n');
+ try{await navigator.clipboard.writeText(summary);copy.textContent='Summary copied';say('Selected scenario summary copied.');setTimeout(()=>{copy.textContent='Copy selected summary';},1700);}
+ catch{copy.textContent='Could not copy';say('Could not copy the summary.');setTimeout(()=>{copy.textContent='Copy selected summary';},1700);}
+});
+render();
 })();
