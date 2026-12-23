@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
-import { CalendarDays, ChevronLeft, ChevronRight, ChevronRight as Go, Eye, EyeOff, Plus, RefreshCw, Users } from 'lucide-vue-next';
+import { CalendarDays, ChevronLeft, ChevronRight, ChevronRight as Go, Eye, EyeOff, MapPin, Plus, RefreshCw, Users } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
-import type { Reservation } from '@/components/reservations/reservations';
-import { dateKey, dayLabel, isActive, peso, statusClass, statusLabel, timeLabel, totalOf, typeLabel } from '@/components/reservations/reservations';
+import type { OrderTypeFilter, Reservation } from '@/components/reservations/reservations';
+import { dateKey, dayLabel, deliveryAddress, isActive, matchesOrderType, normalizeOrderTypeFilter, orderTypeFilters, peso, statusClass, statusLabel, timeLabel, totalOf, typeLabel } from '@/components/reservations/reservations';
 import '@/components/reservations/grill-page.css';
 import api from '@/utils/api';
 
@@ -31,6 +31,22 @@ const readHide = () => {
     }
 };
 const hideNumbers = ref(readHide());
+const FILTER_KEY = 'reservations.orderTypeFilter';
+const readFilter = () => {
+    try {
+        return normalizeOrderTypeFilter(sessionStorage.getItem(FILTER_KEY));
+    } catch {
+        return 'all' as const;
+    }
+};
+const orderFilter = ref<OrderTypeFilter>(readFilter());
+watch(orderFilter, (value) => {
+    try {
+        sessionStorage.setItem(FILTER_KEY, value);
+    } catch {
+        // The filter still works if storage is blocked.
+    }
+});
 watch(hideNumbers, (on) => {
     try {
         localStorage.setItem(HIDE_KEY, on ? '1' : '0');
@@ -70,8 +86,12 @@ const cells = computed(() => {
 });
 const dayRows = computed(() => [...(byDay.value.get(selected.value) ?? [])].sort((a, b) => a.reserved_local.localeCompare(b.reserved_local)));
 // Cancelled and no-show bookings stay out of a screenshot.
-const shownRows = computed(() => (hideNumbers.value ? dayRows.value.filter(isActive) : dayRows.value));
-const dayGuests = computed(() => dayRows.value.filter(isActive).reduce((n, r) => n + Number(r.party_size || 0), 0));
+const visibleDayRows = computed(() => hideNumbers.value ? dayRows.value.filter(isActive) : dayRows.value);
+const shownRows = computed(() => visibleDayRows.value.filter((r) => matchesOrderType(r, orderFilter.value)));
+const filters = computed(() => orderTypeFilters
+    .filter((filter) => filter.value !== 'unassigned' || orderFilter.value === 'unassigned' || visibleDayRows.value.some((r) => !r.order_type))
+    .map((filter) => ({ ...filter, count: visibleDayRows.value.filter((r) => matchesOrderType(r, filter.value)).length })));
+const dayGuests = computed(() => shownRows.value.filter(isActive).reduce((n, r) => n + Number(r.party_size || 0), 0));
 
 function remember() {
     history.replaceState(history.state, '', `/reservations?date=${selected.value}`);
@@ -191,32 +211,61 @@ onMounted(load);
         <section class="rounded-xl border border-[#ded7cb] bg-[#fffcf6]" aria-live="polite">
             <div class="flex items-baseline justify-between gap-2 border-b border-[#ece5da] px-3 py-2.5">
                 <h2 class="font-extrabold">{{ dayLabel(selected) }}</h2>
-                <span v-if="!hideNumbers" class="text-xs text-[#68665f]">{{ dayRows.length }} booking{{ dayRows.length === 1 ? '' : 's' }}<template v-if="dayGuests"> · {{ dayGuests }} guests</template></span>
+                <span v-if="!hideNumbers" class="shrink-0 text-right text-xs text-[#68665f]">{{ shownRows.length }}<template v-if="orderFilter !== 'all'"> of {{ dayRows.length }}</template> booking{{ dayRows.length === 1 ? '' : 's' }}<template v-if="dayGuests"> · {{ dayGuests }} guests</template></span>
+            </div>
+            <div class="border-b border-[#ece5da] px-3 py-2.5">
+                <p class="mb-1.5 text-[11px] font-semibold text-[#68665f]">Order type</p>
+                <div role="group" aria-label="Filter selected day by order type" class="flex flex-wrap gap-1.5">
+                    <button
+                        v-for="filter in filters"
+                        :key="filter.value"
+                        type="button"
+                        class="inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#ad3b19]"
+                        :class="orderFilter === filter.value ? 'border-[#24231e] bg-[#24231e] text-white' : 'border-[#ded7cb] bg-[#fffcf6] text-[#24231e] hover:bg-[#f2e5d8]'"
+                        :aria-pressed="orderFilter === filter.value"
+                        @click="orderFilter = filter.value"
+                    >
+                        {{ filter.label }}
+                        <span v-if="!hideNumbers" class="rounded px-1 py-0.5 text-[10px] tabular-nums" :class="orderFilter === filter.value ? 'bg-white/15 text-white' : 'bg-[#f2e5d8] text-[#ad3b19]'">{{ filter.count }}</span>
+                    </button>
+                </div>
             </div>
             <ul v-if="shownRows.length" class="divide-y divide-[#ece5da]">
                 <li v-for="r in shownRows" :key="r.id">
-                    <Link :href="`/reservations/${r.id}`" class="flex items-center gap-3 px-3 py-3 hover:bg-[#f9f5ee]" :class="{ 'opacity-60': !isActive(r) }">
-                        <span class="w-16 shrink-0 text-sm font-extrabold">{{ timeLabel(r.reserved_local) }}</span>
-                        <span class="min-w-0 flex-1">
-                            <span class="block truncate font-bold">{{ hideNumbers ? shortName(r.contact_name) : r.contact_name }}</span>
-                            <span v-if="hideNumbers" class="block truncate text-xs text-[#68665f]">{{ typeLabel(r.order_type) }}</span>
-                            <span v-else class="block truncate text-xs text-[#68665f]">
-                                {{ typeLabel(r.order_type) }} · {{ r.party_size }} pax<template v-if="r.items.length"> · {{ r.items.reduce((n, i) => n + i.quantity, 0) }} items {{ peso(totalOf(r)) }}</template>
+                    <Link :href="`/reservations/${r.id}`" class="flex flex-col gap-2 px-3 py-3 hover:bg-[#f9f5ee]" :class="{ 'opacity-60': !isActive(r) }">
+                        <span class="flex min-w-0 items-center gap-3">
+                            <span class="w-16 shrink-0 text-sm font-extrabold">{{ timeLabel(r.reserved_local) }}</span>
+                            <span class="min-w-0 flex-1">
+                                <span class="block truncate font-bold">{{ hideNumbers ? shortName(r.contact_name) : r.contact_name }}</span>
+                                <span v-if="hideNumbers" class="block truncate text-xs text-[#68665f]">{{ typeLabel(r.order_type) }}</span>
+                                <span v-else class="block truncate text-xs text-[#68665f]">
+                                    {{ typeLabel(r.order_type) }} · {{ r.party_size }} pax<template v-if="r.items.length"> · {{ r.items.reduce((n, i) => n + i.quantity, 0) }} items {{ peso(totalOf(r)) }}</template>
+                                </span>
                             </span>
+                            <span class="flex shrink-0 flex-col items-end gap-1">
+                                <span v-if="!hideNumbers" class="rounded-full px-2 py-0.5 text-[10px] font-extrabold" :class="statusClass[r.status]">{{ statusLabel(r.status) }}</span>
+                                <span v-if="r.order_id && !hideNumbers" class="text-[10px] font-extrabold text-emerald-800">Paid</span>
+                                <span v-else-if="!hideNumbers && r.source === 'online'" class="text-[10px] font-bold text-[#ad3b19]">Homepage</span>
+                            </span>
+                            <Go class="size-4 shrink-0 text-[#a8a192]" />
                         </span>
-                        <span class="flex shrink-0 flex-col items-end gap-1">
-                            <span v-if="!hideNumbers" class="rounded-full px-2 py-0.5 text-[10px] font-extrabold" :class="statusClass[r.status]">{{ statusLabel(r.status) }}</span>
-                            <span v-if="r.order_id && !hideNumbers" class="text-[10px] font-extrabold text-emerald-800">Paid</span>
-                            <span v-else-if="!hideNumbers && r.source === 'online'" class="text-[10px] font-bold text-[#ad3b19]">Homepage</span>
+                        <span v-if="deliveryAddress(r, hideNumbers)" class="flex min-w-0 items-start gap-1.5 rounded-lg bg-[#f6f2e9] px-2.5 py-2 text-xs leading-relaxed text-[#4c4942] sm:ml-[4.75rem]">
+                            <MapPin class="mt-0.5 size-3.5 shrink-0 text-[#ad3b19]" aria-hidden="true" />
+                            <span class="min-w-0 whitespace-pre-line break-words"><span class="font-bold">Deliver to:</span> {{ deliveryAddress(r, hideNumbers) }}</span>
                         </span>
-                        <Go class="size-4 shrink-0 text-[#a8a192]" />
                     </Link>
                 </li>
             </ul>
             <div v-else class="flex flex-col items-center gap-2 px-4 py-8 text-center text-sm text-[#68665f]">
                 <Users class="size-6 text-[#ad3b19]" />
-                No reservations on this day.
-                <Link :href="`/reservations/new?date=${selected}`" class="font-bold text-[#ad3b19] underline">Add one</Link>
+                <template v-if="visibleDayRows.length">
+                    No {{ orderTypeFilters.find((filter) => filter.value === orderFilter)?.label.toLowerCase() }} reservations on this day.
+                    <button type="button" class="min-h-11 font-bold text-[#ad3b19] underline" @click="orderFilter = 'all'">Show all reservations</button>
+                </template>
+                <template v-else>
+                    No reservations on this day.
+                    <Link v-if="!hideNumbers" :href="`/reservations/new?date=${selected}`" class="font-bold text-[#ad3b19] underline">Add one</Link>
+                </template>
             </div>
         </section>
         </div>

@@ -1,4 +1,5 @@
 export type OrderType = 'dine_in' | 'takeout' | 'delivery';
+export type OrderTypeFilter = 'all' | OrderType | 'unassigned';
 export type ReservationItem = {
     product_id: number;
     quantity: number;
@@ -39,6 +40,18 @@ export const orderTypes: { value: OrderType; label: string }[] = [
     { value: 'takeout', label: 'Takeout' },
     { value: 'delivery', label: 'Delivery' },
 ];
+export const orderTypeFilters: { value: OrderTypeFilter; label: string }[] = [
+    { value: 'all', label: 'All' },
+    ...orderTypes,
+    { value: 'unassigned', label: 'No type' },
+];
+export const normalizeOrderTypeFilter = (value: string | null): OrderTypeFilter =>
+    orderTypeFilters.find((filter) => filter.value === value)?.value ?? 'all';
+export const matchesOrderType = (r: Reservation, filter: OrderTypeFilter): boolean =>
+    filter === 'all' || (filter === 'unassigned' ? !r.order_type : r.order_type === filter);
+// Addresses are private even when a delivery filter is active in screenshot mode.
+export const deliveryAddress = (r: Reservation, hideNumbers: boolean): string | null =>
+    !hideNumbers && r.order_type === 'delivery' ? (r.customer_address?.trim() || 'Address not recorded') : null;
 export const typeLabel = (type: OrderType | null) =>
     orderTypes.find((t) => t.value === type)?.label ?? 'No order type';
 export const statuses = ['pending', 'confirmed', 'arrived', 'completed', 'cancelled', 'no_show'];
