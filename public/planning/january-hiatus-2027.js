@@ -1,22 +1,25 @@
 'use strict';
 (() => {
 const inputs = [
- ['opening','Starting cash on Dec 20',10861.77],['dec20','Dec 20 sales',12611.30],['uplift','Holiday sales uplift (%)',20,100],
+ ['opening','Cash + GCash as of Dec 23',6320.77],
+ ['dec24','Dec 24 unpaid collections',22670],['dec28','Dec 28 collections (adjusted for note)',2230],['dec31','Dec 31 unpaid collections',16840],
  ['dec26','Dec 26 sales if open',13964.50],['dec27','Dec 27 sales if open',12611.30],
- ['dec24','Dec 24 platter collections',17505],['dec31','Dec 31 platter collections',9725],
- ['first','Dec 22 restock',20000],['second','Dec 29 restock',20000],
- ['pay20','Dec 20 payroll',3350],['payWeekend','Extra Dec 26–27 payroll',6700],['payPlatter24','Dec 24 staff and cook',1350],['payPlatter31','Dec 31 staff and cook',1350],
- ['extraOpen','Other costs to open Dec 26–27',0],['janInstal','Jan 15 installments',6896.54],
- ['overdue','Existing overdue bills',3550],['janRent','January rent',0],['janPay','January payroll',0],['janOther','Other January costs',0],
+ ['first','Remaining first restock budget',7347],['second','Dec 29 restock budget',20000],
+ ['stagedFirst','Staged first restock cap',4000],['stagedSecond','Staged Dec 29 restock cap',10000],
+ ['payPlatter24','Dec 24 staff and cook (base)',1350],['pay28','Dec 28 staffing reserve (estimate)',1350],['payPlatter31','Dec 31 staff and cook (base)',1350],
+ ['premium','Holiday premium contingency (Dec 24 + 31)',1590],
+ ['payWeekend','Extra Dec 26–27 payroll',6700],['extraOpen','Other costs to open Dec 26–27',0],
+ ['janInstal','Jan 15 installments',6896.54],['overdue','Existing overdue bills',4800],
+ ['janRent','January rent',0],['janPay','January payroll',0],['janOther','Other January costs',0],
  ['febInstal','Feb 15 installments',4626.35],['febOther','Other February reserves',0],['febTarget','February restock budget',20000]
 ];
 const defaults = Object.fromEntries(inputs.map(([k,,v])=>[k,v]));
-const scenarios = [['closed','Closed: conservative'],['holiday','Closed: holiday uplift'],['open','Open Dec 26–27']];
+const scenarios = [['closed','Closed: planned budget'],['staged','Closed: staged restocking'],['open','Open Dec 26–27']];
 const cents = x=>Math.round(x*100);
 function forecast(data, scenario) {
  const a=Object.fromEntries(Object.entries(data).map(([k,v])=>[k,cents(v)]));
- const open=scenario==='open';
- const result={opening:a.opening,dec20:scenario==='holiday'?Math.round(a.dec20*(1+a.uplift/10000)):a.dec20,dec26:open?a.dec26:0,dec27:open?a.dec27:0,dec24:a.dec24,dec31:a.dec31,first:-a.first,second:-a.second,pay20:-a.pay20,payWeekend:open?-a.payWeekend:0,payPlatter24:-a.payPlatter24,payPlatter31:-a.payPlatter31,extraOpen:open?-a.extraOpen:0};
+ const open=scenario==='open', staged=scenario==='staged';
+ const result={opening:a.opening,dec24:a.dec24,dec26:open?a.dec26:0,dec27:open?a.dec27:0,dec28:a.dec28,dec31:a.dec31,first:-(staged?a.stagedFirst:a.first),second:-(staged?a.stagedSecond:a.second),payPlatter24:-a.payPlatter24,pay28:-a.pay28,payPlatter31:-a.payPlatter31,premium:-a.premium,payWeekend:open?-a.payWeekend:0,extraOpen:open?-a.extraOpen:0};
  result.janOpening=Object.values(result).reduce((t,v)=>t+v,0);
  result.janInstal=-a.janInstal;result.overdue=-a.overdue;result.janRent=-a.janRent;result.janPay=-a.janPay;result.janOther=-a.janOther;
  result.afterJan=result.janOpening+result.janInstal+result.overdue+result.janRent+result.janPay+result.janOther;
@@ -25,20 +28,21 @@ function forecast(data, scenario) {
  return Object.fromEntries(Object.entries(result).map(([k,v])=>[k,v/100]));
 }
 const rows=[
- ['opening','Starting cash, Dec 20'],['dec20','Dec 20 sales'],['dec26','Dec 26 sales'],['dec27','Dec 27 sales'],
- ['dec24','Dec 24 platter collections'],['dec31','Dec 31 platter collections'],['first','Dec 22 restock'],['second','Dec 29 restock'],
- ['pay20','Dec 20 payroll'],['payWeekend','Extra Dec 26–27 payroll'],['payPlatter24','Dec 24 staff and cook'],['payPlatter31','Dec 31 staff and cook'],['extraOpen','Other open-weekend costs'],
+ ['opening','Cash + GCash, Dec 23'],['dec24','Dec 24 unpaid collections'],['dec26','Dec 26 sales'],['dec27','Dec 27 sales'],
+ ['dec28','Dec 28 expected collections'],['dec31','Dec 31 unpaid collections'],['first','Remaining first restock'],['second','Dec 29 restock'],
+ ['payPlatter24','Dec 24 staff and cook'],['pay28','Dec 28 staffing reserve'],['payPlatter31','Dec 31 staff and cook'],
+ ['premium','Holiday premium contingency'],['payWeekend','Extra Dec 26–27 payroll'],['extraOpen','Other open-weekend costs'],
  ['janOpening','Cash entering January',true],['janInstal','Jan 15 installments'],['overdue','Existing overdue bills'],['janRent','January rent'],
  ['janPay','January payroll'],['janOther','Other January costs'],['afterJan','Cash after January bills',true],['febInstal','Feb 15 installment reserve'],
  ['febOther','Other February reserves'],['afterFeb','Cash after February reserves',true],['available','Available for February stock',true],
  ['febTarget','February restock budget'],['gap','New cash needed for full restock',true]
 ];
 if(typeof module==='object'&&module.exports){module.exports={defaults,forecast};return;}
-const labels={closed:['Stay closed','Conservative sales'],holiday:['Stay closed','Holiday sales uplift'],open:['Open Dec 26–27','Conservative sales']};
+const labels={closed:['Stay closed','Planned restock budgets'],staged:['Stay closed','Staged purchasing caps'],open:['Open Dec 26–27','Conditional sales forecast']};
 const areas=[
  ['February reopening',['febTarget','febInstal','febOther'],true],
- ['December sales and platter collections',['opening','dec20','dec26','dec27','uplift','dec24','dec31']],
- ['December restocking and staffing',['first','second','pay20','payWeekend','payPlatter24','payPlatter31','extraOpen']],
+ ['Remaining December collections',['opening','dec24','dec28','dec31','dec26','dec27']],
+ ['Remaining December restocking and staffing',['first','second','stagedFirst','stagedSecond','payPlatter24','pay28','payPlatter31','premium','payWeekend','extraOpen']],
  ['January bills and overdue balances',['janInstal','overdue','janRent','janPay','janOther']]
 ];
 const get=id=>document.getElementById(id);
@@ -47,7 +51,7 @@ const money=new Intl.NumberFormat('en-PH',{style:'currency',currency:'PHP'});
 const fmt=n=>money.format(n===0?0:n);
 const color=n=>n<0?'negative':n>0?'positive':'';
 const form=get('assumptions'), decision=get('decision'), status=get('status'), controls=new Map(), planNodes=new Map();
-let selected='open', latest={}, timer;
+let selected='closed', latest={}, timer;
 function say(message){clearTimeout(timer);status.textContent='';timer=setTimeout(()=>{status.textContent=message;},120);}
 for(const [key] of scenarios){
  const [name,note]=labels[key], label=el('label',undefined,'plan'), radio=el('input'), amt=el('span',undefined,'number'), small=el('small','For February stock','plan-note');
@@ -80,6 +84,9 @@ function render(announce=false){
  for(const [label,value] of [['Cash entering January',r.janOpening],['January bills and overdue',r.afterJan-r.janOpening],['February reserves',r.afterFeb-r.afterJan],['Cash after listed bills',r.afterFeb]]){
   const line=el('div');line.append(el('dt',label),el('dd',fmt(value),'number '+color(value)));steps.append(line);
  }
+ const beforePickup=r.opening+r.first+r.payPlatter24-Math.round(data.premium*50)/100;
+ const timing=el('p',beforePickup<0?fmt(-beforePickup)+' cash short before Dec 24 collections, even before paying overdue bills.':fmt(beforePickup)+' left before Dec 24 collections and overdue bills, if the first restock cap is fully spent.','decision-state '+color(beforePickup));
+ steps.append(timing);
  decision.replaceChildren(headline,steps);
  get('input-result').replaceChildren(el('span',labels[selected].join(' · ')),el('strong',fmt(r.available)+' available for stock','number '+color(r.available)));
  get('breakdown').replaceChildren(...rows.map(([key,label,total])=>{
@@ -92,7 +99,7 @@ form.addEventListener('input',()=>render(true));form.addEventListener('submit',e
 const copy=get('copy');
 if(!navigator.clipboard?.writeText)copy.hidden=true;
 copy.addEventListener('click',async()=>{
- const r=latest[selected], summary=['Bypass Grill: January hiatus and February reopening',labels[selected].join(' / '),'After January bills: '+fmt(r.afterJan),'February reserves: '+fmt(-r.febInstal-r.febOther),'Available for February stock: '+fmt(r.available),'Extra cash needed for full restock: '+fmt(r.gap),'Planning estimate, not live ledger figures.'].join('\n');
+ const r=latest[selected], summary=['Bypass Grill: January hiatus and February reopening',labels[selected].join(' / '),'After January bills: '+fmt(r.afterJan),'February reserves: '+fmt(-r.febInstal-r.febOther),'Available for February stock: '+fmt(r.available),'Extra cash needed for full restock: '+fmt(r.gap),'Snapshot Dec 23, 2026. Collections are projected, not cash on hand.'].join('\n');
  try{await navigator.clipboard.writeText(summary);copy.textContent='Summary copied';say('Selected scenario summary copied.');setTimeout(()=>{copy.textContent='Copy selected summary';},1700);}
  catch{copy.textContent='Could not copy';say('Could not copy the summary.');setTimeout(()=>{copy.textContent='Copy selected summary';},1700);}
 });

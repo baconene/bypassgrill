@@ -8,19 +8,28 @@
 <meta name="theme-color" content="#141311">
 <title>January hiatus and February reopening | Bypass Grill</title>
 <link rel="stylesheet" href="./january-hiatus-2027.css?v=2">
-<script src="./january-hiatus-2027.js?v=planner-2" defer></script>
+<script src="./january-hiatus-2027.js?v=planner-3" defer></script>
 </head>
 <body>
 <a class="skip" href="#planner">Skip to planner</a>
 <main id="planner">
 <header class="mast">
  <div class="top"><span class="brand">BYPASS GRILL</span><span class="tag">PLANNING SNAPSHOT</span></div>
- <div class="intro"><p class="eyebrow">DECEMBER 2026 TO FEBRUARY 2027</p><h1>January hiatus planner</h1><p>What would opening Dec 26–27 change? Compare the cash left for February stock after setting aside known bills.</p></div>
+ <div class="intro"><p class="eyebrow">DECEMBER 2026 TO FEBRUARY 2027</p><h1>January hiatus planner</h1><p>Updated December 23: compare staying closed, reducing restocks, and opening Dec 26–27. All three reserve the known bills before February stock.</p></div>
  <nav aria-label="Report sections"><a href="#compare">Compare plans</a><a href="#inputs">Edit assumptions</a><a href="#breakdown-section">Cash breakdown</a></nav>
 </header>
+<section class="block" aria-labelledby="snapshot">
+ <h2 id="snapshot">Current position · Dec 23, 2026</h2>
+ <div class="decision">
+  <div><p class="eyebrow">RECONCILED LEDGER</p><strong class="number hero-number">₱6,320.77</strong><p class="muted">Cash ₱2,018.35 · GCash ₱4,302.42</p><p class="muted">Dec 21–22 stocking and supplies: ₱12,653 already paid; ₱1,200 car expense also recorded. These are already reflected in the balance.</p></div>
+  <dl class="steps"><div><dt>Confirmed Dec 24 (14)</dt><dd>₱24,615.00</dd></div><div><dt>Confirmed Dec 28 (2)</dt><dd>₱2,260.00</dd></div><div><dt>Confirmed Dec 31 (9)</dt><dd>₱16,840.00</dd></div><div><dt>Total bookings (25)</dt><dd>₱43,715.00</dd></div><div><dt>Already collected</dt><dd>₱1,945.00</dd></div><div><dt>Remaining expected cash*</dt><dd class="number">₱41,740.00</dd></div></dl>
+ </div>
+ <p class="muted">*System unpaid ₱41,770; forecast allows ₱30 less for a Dec 28 quoted-price discrepancy. Confirm delivery/pickup and collect balances; no unconfirmed orders or delivery fees are counted. ₱4,800 is overdue, ₱6,896.54 due Jan 15, and ₱4,626.35 due Feb 15.</p>
+ <p class="muted">Stock count and payment timing matter: verify ingredients and trays before spending. The full remaining ₱7,347 first restock exceeds today's cash. Staged caps are alternatives only if inventory and actual order costs permit.</p>
+</section>
 <section aria-labelledby="compare" class="block">
  <h2 id="compare">Compare plans</h2>
- <p class="muted">All plans assume no January service. Select one to see the cash breakdown.</p>
+ <p class="muted">All plans assume no January service, rent or payroll. Closed is the baseline. The staged alternative requires verified stock; open-weekend sales are forecasts, not bookings.</p>
  <fieldset class="plans"><legend class="sr">Select a scenario</legend><div id="plans" class="plan-grid"></div></fieldset>
  <div class="decision" id="decision"></div>
  <p class="sr" id="status" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -37,11 +46,11 @@
  <p class="muted">Compare all three plans. Swipe the table on a phone to see the other columns.</p>
  <details class="panel" id="ledger"><summary>Show line-by-line comparison</summary>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Cash forecast comparison">
-   <table><thead><tr><th scope="col">Cash forecast</th><th scope="col">Closed<br>Conservative</th><th scope="col">Closed<br>Holiday uplift</th><th scope="col">Open<br>Dec 26–27</th></tr></thead><tbody id="breakdown"></tbody></table>
+   <table><thead><tr><th scope="col">Cash forecast</th><th scope="col">Closed<br>Planned budget</th><th scope="col">Closed<br>Staged restock</th><th scope="col">Open<br>Dec 26–27</th></tr></thead><tbody id="breakdown"></tbody></table>
   </div>
  </details>
 </section>
-<footer><p>Snapshot: Dec 20, 2026. No live ledger connection. All values are in PHP.</p><p>December restocks include platter ingredients and trays. Dec 24 and 31 each budget ₱900 for two staff and ₱450 for their cook, before any applicable premium. February restock cash is shown after reserving Feb 15 installments and any other February costs entered above.</p></footer>
+<footer><p>Snapshot: Dec 23, 2026 (Manila). No live ledger connection. All values are in PHP.</p><p>Remaining restocks include ingredients and trays; the first ₱20,000 budget is reduced by ₱12,653 already paid. Dec 24 and 31 staffing is ₱1,350 each plus an adjustable ₱1,590 combined contingency for applicable holiday premiums. Dec 28 has an unconfirmed ₱1,350 staffing reserve. Open scenario assumes planned restock budgets cover food; add any incremental costs to open. February stock cash is shown after all listed reserves. No product costing is deducted twice.</p></footer>
 <noscript><p>Enable JavaScript to compare the scenarios and change the assumptions.</p></noscript>
 </main>
 </body></html>
