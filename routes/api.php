@@ -138,6 +138,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/payments', [PaymentController::class, 'store']);
         Route::get('/orders/{orderId}/payments', [PaymentController::class, 'orderPayments']);
         Route::post('/payments/{payment}/refund', [PaymentController::class, 'refund']);
+        Route::patch('/orders/{order}/payments/{payment}/tender', [PaymentController::class, 'correctTender'])->middleware('role:admin');
 
         Route::post('/inventory', [InventoryController::class, 'store']);
         Route::get('/inventory', [InventoryController::class, 'index']);

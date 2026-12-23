@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\AuditLog;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
@@ -112,8 +113,17 @@ class PosCheckoutService
         );
 
         $payment = Payment::findOrFail($record->payment_id);
+        // A later tender correction must not make the original offline replay
+        // look like a new or mismatched collection request.
+        $firstCorrection = AuditLog::where('model_type', Payment::class)
+            ->where('model_id', $payment->id)
+            ->where('action', 'correct_payment_tender')
+            ->oldest('id')->first();
+        $originalTenderId = $firstCorrection
+            ? $firstCorrection->old_values['payment_tender_id']
+            : $payment->payment_tender_id;
         abort_unless(
-            (int) $payment->payment_tender_id === (int) $data['payment_tender_id']
+            (int) $originalTenderId === (int) $data['payment_tender_id']
                 && (int) round((float) $payment->amount * 100) === (int) round((float) $data['amount'] * 100)
                 && $payment->reference === ($data['reference'] ?? null)
                 && $payment->notes === ($data['notes'] ?? null),

@@ -48,6 +48,7 @@ interface Payment {
     id: number;
     amount: number;
     tender: string;
+    payment_tender_id: number | null;
     status: string;
     reference: string | null;
     created_at: string;
@@ -88,7 +89,12 @@ interface EditItem {
     quantity: number;
 }
 
-const props = defineProps<{ order: Order }>();
+interface PaymentTender {
+    id: number;
+    name: string;
+}
+
+const props = defineProps<{ order: Order; canCorrectTender: boolean }>();
 
 const printing = ref(false);
 const editing = ref(false);
@@ -137,6 +143,96 @@ const editNotes = ref('');
 const editDiscount = ref(0);
 const editCreatedAt = ref('');
 const editItems = ref<EditItem[]>([]);
+const paymentTenders = ref<PaymentTender[]>([]);
+const tenderChoices = ref<Record<number, number | null>>({});
+const tenderLoading = ref(false);
+const tenderLoadFailed = ref(false);
+const savingTender = ref<number | null>(null);
+const correctablePayments = computed(() =>
+    props.canCorrectTender &&
+    props.order.status !== 'cancelled' &&
+    !['voided', 'refunded'].includes(props.order.payment_status)
+        ? props.order.payments.filter(
+              (payment) => payment.status === 'completed',
+          )
+        : [],
+);
+const hasTenderChanges = computed(() =>
+    correctablePayments.value.some(
+        (payment) =>
+            tenderChoices.value[payment.id] !== undefined &&
+            tenderChoices.value[payment.id] !== payment.payment_tender_id,
+    ),
+);
+const hasOrderEdits = computed(
+    () =>
+        editNotes.value !== (props.order.notes ?? '') ||
+        editDiscount.value !== (props.order.discount_amount ?? 0) ||
+        editCreatedAt.value !==
+            (props.order.created_at?.replace(' ', 'T').substring(0, 16) ??
+                '') ||
+        editItems.value.length !== props.order.items.length ||
+        editItems.value.some(
+            (item, index) =>
+                item.product_id !== props.order.items[index]?.product_id ||
+                item.quantity !== props.order.items[index]?.quantity,
+        ),
+);
+const loadPaymentTenders = async () => {
+    tenderLoading.value = true;
+    tenderLoadFailed.value = false;
+
+    try {
+        const res = await api.get('/api/v1/payment-tenders');
+        paymentTenders.value = res.data;
+    } catch {
+        tenderLoadFailed.value = true;
+    } finally {
+        tenderLoading.value = false;
+    }
+};
+
+const savePaymentTender = async (payment: Payment) => {
+    const tenderId = tenderChoices.value[payment.id];
+
+    if (
+        tenderId == null ||
+        tenderId === payment.payment_tender_id ||
+        savingTender.value !== null
+    ) {
+        return;
+    }
+
+    savingTender.value = payment.id;
+
+    try {
+        await api.patch(
+            `/api/v1/orders/${props.order.id}/payments/${payment.id}/tender`,
+            {
+                payment_tender_id: tenderId,
+                expected_payment_tender_id: payment.payment_tender_id,
+            },
+        );
+        toast.success('Payment tender corrected. Paid amount unchanged.');
+        router.reload({
+            only: ['order'],
+            onSuccess: () => {
+                if (!hasOrderEdits.value && !hasTenderChanges.value) {
+                    editing.value = false;
+                    printRun.value++;
+                }
+            },
+            onFinish: () => {
+                savingTender.value = null;
+            },
+        });
+    } catch (err: any) {
+        toast.error(
+            err.response?.data?.message ?? 'Could not correct payment tender',
+        );
+        savingTender.value = null;
+    }
+};
 
 const backUrl = new URLSearchParams(window.location.search).get('back');
 const goBack = () => (backUrl ? router.visit(backUrl) : window.history.back());
@@ -359,7 +455,18 @@ const startEdit = async () => {
     }));
     productSearch.value = '';
     showDropdown.value = false;
+    tenderChoices.value = Object.fromEntries(
+        props.order.payments.map((payment) => [
+            payment.id,
+            payment.payment_tender_id,
+        ]),
+    );
     editing.value = true;
+
+    if (correctablePayments.value.length) {
+        void loadPaymentTenders();
+    }
+
     window.scrollTo({ top: 0, behavior: 'smooth' });
 };
 
@@ -397,6 +504,18 @@ const removeItem = (index: number) => {
 };
 
 const saveEdit = async () => {
+    if (hasTenderChanges.value || savingTender.value !== null) {
+        toast.error('Save or reset the payment tender selection first');
+
+        return;
+    }
+
+    if (!hasOrderEdits.value) {
+        editing.value = false;
+
+        return;
+    }
+
     if (editItems.value.length === 0) {
         toast.error('Order must have at least one item');
 
@@ -529,6 +648,108 @@ const reprintReceipt = async () => {
                         </div>
                     </div>
 
+                    <section
+                        v-if="correctablePayments.length"
+                        class="tender-edit"
+                        aria-label="Payment tender"
+                    >
+                        <p class="mono-label">Payment tender</p>
+                        <p class="tender-hint">
+                            Correct the recorded tender without collecting
+                            another payment or changing the order total. Review
+                            any previously closed deposit count separately.
+                        </p>
+                        <p
+                            v-if="tenderLoading"
+                            class="tender-hint"
+                            role="status"
+                        >
+                            Loading tenders…
+                        </p>
+                        <div
+                            v-else-if="tenderLoadFailed"
+                            class="tender-hint"
+                            role="alert"
+                        >
+                            Could not load tenders.
+                            <button
+                                type="button"
+                                class="action-ghost"
+                                @click="loadPaymentTenders"
+                            >
+                                Retry
+                            </button>
+                        </div>
+                        <div
+                            v-else
+                            v-for="payment in correctablePayments"
+                            :key="payment.id"
+                            class="tender-payment"
+                        >
+                            <label class="field">
+                                <span
+                                    >Payment #{{ payment.id }} ·
+                                    {{ fmt(payment.amount) }}</span
+                                >
+                                <select
+                                    v-model.number="tenderChoices[payment.id]"
+                                    :disabled="savingTender !== null || saving"
+                                >
+                                    <option
+                                        v-if="
+                                            !paymentTenders.some(
+                                                (tender) =>
+                                                    tender.id ===
+                                                    payment.payment_tender_id,
+                                            )
+                                        "
+                                        :value="payment.payment_tender_id"
+                                    >
+                                        {{
+                                            payment.payment_tender_id == null
+                                                ? 'Untagged'
+                                                : payment.tender + ' (inactive)'
+                                        }}
+                                    </option>
+                                    <option
+                                        v-for="tender in paymentTenders"
+                                        :key="tender.id"
+                                        :value="tender.id"
+                                    >
+                                        {{ tender.name }}
+                                    </option>
+                                </select>
+                            </label>
+                            <button
+                                type="button"
+                                class="action-ghost tender-save"
+                                :disabled="
+                                    savingTender !== null ||
+                                    saving ||
+                                    tenderChoices[payment.id] == null ||
+                                    tenderChoices[payment.id] ===
+                                        payment.payment_tender_id
+                                "
+                                @click="savePaymentTender(payment)"
+                            >
+                                <Check :size="14" />
+                                {{
+                                    savingTender === payment.id
+                                        ? 'Saving…'
+                                        : 'Save tender'
+                                }}
+                            </button>
+                        </div>
+                        <p
+                            v-if="hasTenderChanges"
+                            class="tender-hint"
+                            role="status"
+                        >
+                            Save the tender above before saving other order
+                            changes.
+                        </p>
+                    </section>
+
                     <p class="mono-label">Items</p>
                     <div class="edit-items">
                         <div
@@ -608,7 +829,12 @@ const reprintReceipt = async () => {
                     <div class="edit-actions">
                         <button
                             class="action-primary"
-                            :disabled="saving || editItems.length === 0"
+                            :disabled="
+                                saving ||
+                                savingTender !== null ||
+                                hasTenderChanges ||
+                                editItems.length === 0
+                            "
                             @click="saveEdit"
                         >
                             <Check :size="14" />
@@ -2005,6 +2231,7 @@ const reprintReceipt = async () => {
 }
 .field textarea,
 .field input,
+.field select,
 .search-input {
     width: 100%;
     min-width: 0;
@@ -2016,6 +2243,32 @@ const reprintReceipt = async () => {
     color: var(--ink);
     font-family: inherit;
     resize: none;
+}
+.tender-edit {
+    display: grid;
+    gap: 10px;
+    margin: 16px 0;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+.tender-hint {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink);
+}
+.tender-payment {
+    display: grid;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+}
+.tender-payment select,
+.tender-save {
+    min-height: 44px;
+}
+.tender-save {
+    justify-content: center;
 }
 .edit-items {
     border: 1px solid var(--line);

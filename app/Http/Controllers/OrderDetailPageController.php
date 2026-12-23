@@ -64,6 +64,7 @@ class OrderDetailPageController extends Controller
             'payments' => $order->payments->map(fn ($p) => [
                 'id'         => $p->id,
                 'amount'     => (float) $p->amount,
+                'payment_tender_id' => $p->payment_tender_id,
                 'tender'     => $p->tender?->name ?? $p->method ?? 'Cash',
                 'status'     => $p->status,
                 'reference'  => $p->reference,
@@ -71,6 +72,6 @@ class OrderDetailPageController extends Controller
             ])->values(),
         ];
 
-        return Inertia::render('OrderDetail', ['order' => $data]);
+        return Inertia::render('OrderDetail', ['order' => $data, 'canCorrectTender' => auth()->user()?->hasRole('admin') ?? false]);
     }
 }

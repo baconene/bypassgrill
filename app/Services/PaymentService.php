@@ -1,15 +1,21 @@
 <?php
+
 namespace App\Services;
+
+use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
+use App\Models\AuditLog;
 use App\Models\FinancialTransaction;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\PaymentTender;
-use App\Enums\OrderStatus;
-use App\Enums\PaymentStatus;
+use App\Models\Refund;
 use Illuminate\Support\Facades\DB;
 
-class PaymentService {
-    public function processPayment(Order $order, array $paymentData): Payment {
+class PaymentService
+{
+    public function processPayment(Order $order, array $paymentData): Payment
+    {
         return DB::transaction(function () use ($order, $paymentData) {
             $order = Order::query()->lockForUpdate()->findOrFail($order->id);
             abort_if($order->status === OrderStatus::CANCELLED->value || in_array($order->payment_status, ['voided', 'refunded'], true), 409, 'This order cannot accept payments.');
@@ -30,25 +36,25 @@ class PaymentService {
             $tender = PaymentTender::findOrFail($paymentData['payment_tender_id']);
 
             $payment = Payment::create([
-                'order_id'          => $order->id,
-                'user_id'           => auth()->id(),
-                'amount'            => $amount / 100,
-                'method'            => $tender->name,
+                'order_id' => $order->id,
+                'user_id' => auth()->id(),
+                'amount' => $amount / 100,
+                'method' => $tender->name,
                 'payment_tender_id' => $tender->id,
-                'status'            => PaymentStatus::COMPLETED->value,
-                'reference'         => $paymentData['reference'] ?? null,
-                'notes'             => $paymentData['notes'] ?? null,
+                'status' => PaymentStatus::COMPLETED->value,
+                'reference' => $paymentData['reference'] ?? null,
+                'notes' => $paymentData['notes'] ?? null,
             ]);
 
             FinancialTransaction::create([
-                'type'              => 'payment',
-                'amount'            => $payment->amount,
-                'description'       => "Payment for Order #{$order->id} via {$tender->name}",
-                'order_id'          => $order->id,
-                'payment_id'        => $payment->id,
+                'type' => 'payment',
+                'amount' => $payment->amount,
+                'description' => "Payment for Order #{$order->id} via {$tender->name}",
+                'order_id' => $order->id,
+                'payment_id' => $payment->id,
                 'payment_tender_id' => $tender->id,
-                'user_id'           => auth()->id(),
-                'transacted_at'     => now(),
+                'user_id' => auth()->id(),
+                'transacted_at' => now(),
             ]);
 
             if ($paid + $amount >= $total) {
@@ -59,14 +65,72 @@ class PaymentService {
         });
     }
 
-    public function refundPayment(Payment $payment, array $refundData): \App\Models\Refund {
+    /**
+     * Correct classification, never collect again. The payment and its original
+     * ledger credit must remain tied to the same tender and amount.
+     */
+    public function correctTender(Order $order, Payment $payment, int $tenderId, ?int $expectedTenderId): Payment
+    {
+        return DB::transaction(function () use ($order, $payment, $tenderId, $expectedTenderId) {
+            $order = Order::query()->lockForUpdate()->findOrFail($order->id);
+            $payment = $order->payments()->lockForUpdate()->findOrFail($payment->id);
+
+            abort_if($order->status === OrderStatus::CANCELLED->value || in_array($order->payment_status, ['voided', 'refunded'], true), 422, 'This order cannot be corrected.');
+            abort_if($payment->status !== PaymentStatus::COMPLETED->value || $payment->refunds()->exists(), 422, 'Only completed, unrefunded payments can be corrected.');
+
+            $tender = PaymentTender::query()->lockForUpdate()->findOrFail($tenderId);
+            abort_unless($tender->is_active, 422, 'Choose an active payment tender.');
+            $currentId = $payment->payment_tender_id === null ? null : (int) $payment->payment_tender_id;
+            $entries = $payment->financialTransactions()->where('type', 'payment')->lockForUpdate()->get();
+            $entry = $entries->first();
+            abort_unless(
+                $entries->count() === 1
+                    && (int) $entry->order_id === (int) $order->id
+                    && (int) round((float) $entry->amount * 100) === (int) round((float) $payment->amount * 100)
+                    && ($entry->payment_tender_id === null ? null : (int) $entry->payment_tender_id) === $currentId,
+                422,
+                'The payment and ledger do not match. Review the ledger before correcting this tender.',
+            );
+
+            if ($currentId === $tenderId) {
+                return $payment;
+            }
+            abort_unless($currentId === $expectedTenderId, 409, 'Payment tender changed. Refresh the order and try again.');
+
+            $old = ['payment_tender_id' => $currentId, 'method' => $payment->method, 'ledger_id' => $entry->id, 'ledger_description' => $entry->description];
+            $payment->update(['payment_tender_id' => $tender->id, 'method' => $tender->name]);
+            $entry->update([
+                'payment_tender_id' => $tender->id,
+                'description' => "Payment for Order #{$order->id} via {$tender->name}",
+            ]);
+
+            // Audit is part of the transaction: a correction cannot silently
+            // overwrite its previous classification without a trace.
+            AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'correct_payment_tender',
+                'model_type' => Payment::class,
+                'model_id' => $payment->id,
+                'old_values' => $old,
+                'new_values' => ['payment_tender_id' => $tender->id, 'method' => $tender->name, 'ledger_id' => $entry->id, 'ledger_description' => $entry->description],
+                'description' => "Payment tender correction for Order #{$order->id}",
+            ]);
+
+            return $payment;
+        });
+    }
+
+    public function refundPayment(Payment $payment, array $refundData): Refund
+    {
         return DB::transaction(function () use ($payment, $refundData) {
-            $refund = \App\Models\Refund::create([
+            Order::query()->lockForUpdate()->findOrFail($payment->order_id);
+            $payment = Payment::query()->lockForUpdate()->findOrFail($payment->id);
+            $refund = Refund::create([
                 'payment_id' => $payment->id,
-                'user_id'    => auth()->id(),
-                'amount'     => $refundData['amount'],
-                'status'     => PaymentStatus::COMPLETED->value,
-                'reason'     => $refundData['reason'] ?? null,
+                'user_id' => auth()->id(),
+                'amount' => $refundData['amount'],
+                'status' => PaymentStatus::COMPLETED->value,
+                'reason' => $refundData['reason'] ?? null,
             ]);
             $payment->update(['status' => PaymentStatus::REFUNDED->value]);
             $payment->order->update(['payment_status' => 'refunded']);
@@ -74,15 +138,15 @@ class PaymentService {
             // Reverse the money in the ledger: a negative payment in the same tender, so
             // revenue, running balances and deposit snapshots all drop by the refund.
             FinancialTransaction::create([
-                'type'              => 'payment',
-                'amount'            => -abs((float) $refundData['amount']),
-                'description'       => "Refund for Order #{$payment->order_id}"
+                'type' => 'payment',
+                'amount' => -abs((float) $refundData['amount']),
+                'description' => "Refund for Order #{$payment->order_id}"
                     .(! empty($refundData['reason']) ? ": {$refundData['reason']}" : ''),
-                'order_id'          => $payment->order_id,
-                'payment_id'        => $payment->id,
+                'order_id' => $payment->order_id,
+                'payment_id' => $payment->id,
                 'payment_tender_id' => $payment->payment_tender_id,
-                'user_id'           => auth()->id(),
-                'transacted_at'     => now(),
+                'user_id' => auth()->id(),
+                'transacted_at' => now(),
             ]);
 
             return $refund;

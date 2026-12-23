@@ -100,6 +100,25 @@ class PosCheckoutIdempotencyTest extends TestCase
         $this->assertEquals(200, FinancialTransaction::where('type', 'payment')->sum('amount'));
     }
 
+    public function test_offline_replay_still_matches_the_original_request_after_tender_correction(): void
+    {
+        $payload = $this->paymentData() + ['client_id' => 'corrected-offline-payment', 'amount' => 200];
+        $id = $this->postJson('/api/v1/payments', $payload)->assertCreated()->json('id');
+        $gcash = PaymentTender::create(['name' => 'GCash', 'is_active' => true]);
+
+        $this->patchJson("/api/v1/orders/{$payload['order_id']}/payments/{$id}/tender", [
+            'payment_tender_id' => $gcash->id,
+            'expected_payment_tender_id' => $payload['payment_tender_id'],
+        ])->assertOk();
+
+        $this->withToken($this->mobileToken())->postJson('/api/v1/mobile-pos/payments', $payload)
+            ->assertOk()->assertJsonPath('payment_id', $id)->assertJsonPath('status', 'already_synced');
+        $this->postJson('/api/v1/payments', array_replace($payload, ['payment_tender_id' => $gcash->id]))->assertConflict();
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseHas('payments', ['id' => $id, 'payment_tender_id' => $gcash->id]);
+        $this->assertSame(1, FinancialTransaction::where('type', 'payment')->count());
+    }
+
     private function paymentData(): array
     {
         $order = Order::create([
