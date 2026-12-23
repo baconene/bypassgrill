@@ -27,6 +27,12 @@ defineOptions({
 });
 
 type EntryType = 'leave' | 'out' | 'shift';
+type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+const approvalLabels: Record<ApprovalStatus, string> = {
+    pending: 'Pending approval',
+    approved: 'Approved',
+    rejected: 'Rejected',
+};
 interface Entry {
     id: number;
     user_id: number;
@@ -37,6 +43,8 @@ interface Entry {
     start_time: string | null;
     end_time: string | null;
     note: string | null;
+    approval_status: ApprovalStatus;
+    approval_version: number;
 }
 interface DayStatus {
     is_open: boolean;
@@ -127,6 +135,9 @@ const me = ref<number | null>(null);
 const selected = ref<string>(today);
 const onlyMine = ref(false);
 const summary = ref<Summary | null>(null);
+const pendingApprovals = ref<Entry[]>([]);
+const reviewingId = ref<number | null>(null);
+
 // Phones read better as a list; the toggle is there on every screen size
 const view = ref<'month' | 'agenda'>('month');
 
@@ -189,6 +200,7 @@ const load = async () => {
         canManageDays.value = data.can_manage_days;
         me.value = data.me;
         summary.value = data.summary ?? null;
+        pendingApprovals.value = data.pending_approvals ?? [];
 
         // Admins land on the team overview the first time the page loads
         if (!tabChosen && summary.value) {
@@ -263,6 +275,39 @@ const grid = computed(() => {
 const selectedStatus = computed(() => days.value[selected.value] ?? null);
 const selectedEntries = computed(() => entriesOn(selected.value));
 const canEdit = (e: Entry) => canManageDays.value || e.user_id === me.value;
+const canRemove = (e: Entry) =>
+    canManageDays.value ||
+    (e.user_id === me.value && e.approval_status !== 'approved');
+const review = async (e: Entry, decision: 'approved' | 'rejected') => {
+    if (!canManageDays.value || reviewingId.value !== null) {
+        return;
+    }
+
+    reviewingId.value = e.id;
+
+    try {
+        await api.patch(`/api/v1/schedule/entries/${e.id}/decision`, {
+            approval_status: decision,
+            approval_version: e.approval_version,
+        });
+        toast.success(
+            decision === 'approved'
+                ? 'Schedule approved.'
+                : 'Schedule rejected.',
+        );
+        await load();
+    } catch (err: any) {
+        toast.error(
+            err.response?.data?.message ?? 'Could not review the schedule.',
+        );
+
+        if (err.response?.status === 409) {
+            await load();
+        }
+    } finally {
+        reviewingId.value = null;
+    }
+};
 
 const monthCounts = computed(() => {
     const inMonth = grid.value.filter((c) => c.inMonth);
@@ -273,6 +318,7 @@ const monthCounts = computed(() => {
         leave: entries.value.filter(
             (e) =>
                 e.type === 'leave' &&
+                e.approval_status === 'approved' &&
                 e.start_date.slice(0, 7) <= month.value &&
                 e.end_date.slice(0, 7) >= month.value,
         ).length,
@@ -397,10 +443,10 @@ const save = async () => {
                 `/api/v1/schedule/entries/${editingId.value}`,
                 payload,
             );
-            toast.success('Schedule updated.');
+            toast.success('Changes submitted for admin approval.');
         } else {
             await api.post('/api/v1/schedule/entries', payload);
-            toast.success('Added to the schedule.');
+            toast.success('Submitted for admin approval.');
         }
 
         formOpen.value = false;
@@ -448,16 +494,22 @@ const summaryOn = (date: string) =>
     (summary.value?.entries ?? []).filter(
         (e) => e.start_date <= date && e.end_date >= date,
     );
+const confirmedOn = (date: string) =>
+    summaryOn(date).filter((e) => e.approval_status === 'approved');
 const summaryDay = (date: string) => summary.value?.days[date] ?? null;
 const todayStatus = computed(() => summaryDay(today));
 const workingToday = computed(() =>
-    summaryOn(today).filter((e) => e.type === 'shift'),
+    confirmedOn(today).filter((e) => e.type === 'shift'),
 );
 const awayToday = computed(() =>
-    summaryOn(today).filter((e) => e.type !== 'shift'),
+    confirmedOn(today).filter((e) => e.type !== 'shift'),
 );
 const unplotted = computed(() => {
-    const busy = new Set((summary.value?.entries ?? []).map((e) => e.user_id));
+    const busy = new Set(
+        (summary.value?.entries ?? [])
+            .filter((e) => e.approval_status === 'approved')
+            .map((e) => e.user_id),
+    );
 
     return (summary.value?.roster ?? []).filter((p) => !busy.has(p.id));
 });
@@ -465,7 +517,7 @@ const coverage = computed(() => {
     const max = Math.max(1, summary.value?.roster.length ?? 1);
 
     return weekDates.value.map((date) => {
-        const list = summaryOn(date);
+        const list = confirmedOn(date);
         const working = list.filter((e) => e.type === 'shift').length;
         const status = summaryDay(date);
 
@@ -560,7 +612,7 @@ const remove = async (e: Entry) => {
 
     try {
         await api.delete(`/api/v1/schedule/entries/${e.id}`);
-        entries.value = entries.value.filter((x) => x.id !== e.id);
+        await load();
         toast.success('Removed from the schedule.');
     } catch (err: any) {
         toast.error(err.response?.data?.message ?? 'Couldn’t remove it.');
@@ -580,7 +632,8 @@ const remove = async (e: Entry) => {
                 </p>
                 <h1>Team <em>schedule.</em></h1>
                 <p class="intro">
-                    Plot your leave, time out and working hours.
+                    Submit your leave, time out and working hours for admin
+                    approval.
                     <template v-if="canManageDays"
                         >Mark which days the grill is operating.</template
                     >
@@ -645,6 +698,82 @@ const remove = async (e: Entry) => {
         >
             <h2 id="summary-title" class="sr-only">Team summary</h2>
 
+            <section
+                class="panel approval-panel"
+                aria-label="Pending schedule approvals"
+            >
+                <div class="approval-heading">
+                    <div>
+                        <p class="eyebrow">ADMIN REVIEW</p>
+                        <h3>
+                            Pending approvals
+                            <span class="approval-count">{{
+                                pendingApprovals.length
+                            }}</span>
+                        </h3>
+                    </div>
+                    <span class="approval-hint"
+                        >Only approved entries count toward staffing.</span
+                    >
+                </div>
+                <div v-if="pendingApprovals.length" class="approval-list">
+                    <article
+                        v-for="e in pendingApprovals"
+                        :key="e.id"
+                        class="approval-request"
+                    >
+                        <div class="entry-main">
+                            <strong
+                                >{{ e.user_name }}
+                                <span class="entry-type">{{
+                                    typeLabels[e.type]
+                                }}</span></strong
+                            >
+                            <small
+                                >{{ fmtLong(e.start_date)
+                                }}<template v-if="e.start_date !== e.end_date">
+                                    – {{ fmtLong(e.end_date) }}</template
+                                >
+                                ·
+                                {{
+                                    e.start_time
+                                        ? fmtTime(e.start_time) +
+                                          ' – ' +
+                                          fmtTime(e.end_time)
+                                        : 'All day'
+                                }}</small
+                            >
+                            <small v-if="e.note" class="entry-note">{{
+                                e.note
+                            }}</small>
+                        </div>
+                        <div class="approval-actions">
+                            <button
+                                type="button"
+                                class="ghost-button reject-action"
+                                :disabled="reviewingId !== null"
+                                @click="review(e, 'rejected')"
+                            >
+                                Reject
+                            </button>
+                            <button
+                                type="button"
+                                class="primary-action approve-action"
+                                :disabled="reviewingId !== null"
+                                @click="review(e, 'approved')"
+                            >
+                                {{
+                                    reviewingId === e.id
+                                        ? 'Reviewing…'
+                                        : 'Approve'
+                                }}
+                            </button>
+                        </div>
+                    </article>
+                </div>
+                <p v-else class="empty">No requests awaiting approval.</p>
+            </section>
+
             <div class="glance">
                 <article
                     class="glance-card store"
@@ -686,7 +815,7 @@ const remove = async (e: Entry) => {
                             }}
                         </li>
                     </ul>
-                    <span v-else class="warn">Nobody plotted to work</span>
+                    <span v-else class="warn">No approved shifts</span>
                 </article>
                 <article class="glance-card">
                     <p>Away today</p>
@@ -695,7 +824,7 @@ const remove = async (e: Entry) => {
                         <li
                             v-for="e in awayToday"
                             :key="e.id"
-                            :class="`is-${e.type}`"
+                            :class="`is-${e.type} status-${e.approval_status}`"
                         >
                             <b>{{ firstName(e.user_name) }}</b>
                             {{
@@ -705,10 +834,10 @@ const remove = async (e: Entry) => {
                             }}
                         </li>
                     </ul>
-                    <span v-else>Everyone's available</span>
+                    <span v-else>No approved leave or time out</span>
                 </article>
                 <article class="glance-card">
-                    <p>Nothing plotted this week</p>
+                    <p>No approved schedule this week</p>
                     <strong>{{ unplotted.length }}</strong>
                     <ul v-if="unplotted.length" class="people">
                         <li v-for="p in unplotted.slice(0, 6)" :key="p.id">
@@ -822,10 +951,10 @@ const remove = async (e: Entry) => {
                                         class="slot"
                                         :class="
                                             cell.entries.length
-                                                ? `is-${cell.entries[0].type}`
+                                                ? `is-${cell.entries[0].type} status-${cell.entries[0].approval_status}`
                                                 : 'is-empty'
                                         "
-                                        :aria-label="`${row.person.name}, ${fmtLong(cell.date)}: ${cell.entries.length ? cell.entries.map((e) => `${typeLabels[e.type]} ${entryWhen(e)}`).join(', ') : 'nothing plotted, tap to add a shift'}`"
+                                        :aria-label="`${row.person.name}, ${fmtLong(cell.date)}: ${cell.entries.length ? cell.entries.map((e) => `${typeLabels[e.type]} ${entryWhen(e)}, ${approvalLabels[e.approval_status]}`).join(', ') : 'nothing plotted, tap to add a shift'}`"
                                         @click="
                                             plotCell(
                                                 row.person.id,
@@ -836,6 +965,19 @@ const remove = async (e: Entry) => {
                                     >
                                         <template v-if="cell.entries.length">
                                             {{ cellLabel(cell.entries[0]) }}
+                                            <small
+                                                v-if="
+                                                    cell.entries[0]
+                                                        .approval_status !==
+                                                    'approved'
+                                                "
+                                                >{{
+                                                    approvalLabels[
+                                                        cell.entries[0]
+                                                            .approval_status
+                                                    ]
+                                                }}</small
+                                            >
                                             <small
                                                 v-if="cell.entries.length > 1"
                                                 >+{{
@@ -926,6 +1068,10 @@ const remove = async (e: Entry) => {
                     <li><i class="chip-dot is-leave" />Leave</li>
                     <li><i class="chip-dot is-out" />Out</li>
                     <li><i class="chip-dot is-shift" />Working</li>
+                    <li>
+                        <i class="chip-dot status-pending" />Pending approval
+                    </li>
+                    <li><i class="chip-dot status-rejected" />Rejected</li>
                     <li><i class="day-flag is-closed" />Closed</li>
                     <li><i class="day-flag is-open" />Operating</li>
                 </ul>
@@ -960,7 +1106,7 @@ const remove = async (e: Entry) => {
                                 'is-open': cell.status?.is_open === true,
                             }"
                             :aria-pressed="cell.date === selected"
-                            :aria-label="`${fmtLong(cell.date)}${cell.status ? (cell.status.is_open ? ', operating' : ', closed') : ''}, ${cell.entries.length} schedule entries`"
+                            :aria-label="`${fmtLong(cell.date)}${cell.status ? (cell.status.is_open ? ', operating' : ', closed') : ''}, ${cell.entries.length} schedule entries, ${cell.entries.filter((e) => e.approval_status === 'pending').length} pending`"
                             @click="pickDay(cell.date)"
                         >
                             <span class="cell-top">
@@ -983,8 +1129,19 @@ const remove = async (e: Entry) => {
                                     v-for="e in cell.entries.slice(0, 3)"
                                     :key="e.id"
                                     class="entry-chip"
-                                    :class="`is-${e.type}`"
-                                    >{{ e.user_name?.split(' ')[0] }}</span
+                                    :class="`is-${e.type} status-${e.approval_status}`"
+                                    :title="approvalLabels[e.approval_status]"
+                                    >{{ e.user_name?.split(' ')[0]
+                                    }}<template
+                                        v-if="e.approval_status !== 'approved'"
+                                    >
+                                        ·
+                                        {{
+                                            e.approval_status === 'pending'
+                                                ? 'Pending'
+                                                : 'Rejected'
+                                        }}</template
+                                    ></span
                                 >
                                 <span
                                     v-if="cell.entries.length > 3"
@@ -997,7 +1154,7 @@ const remove = async (e: Entry) => {
                                     v-for="e in cell.entries.slice(0, 4)"
                                     :key="e.id"
                                     class="chip-dot"
-                                    :class="`is-${e.type}`"
+                                    :class="`is-${e.type} status-${e.approval_status}`"
                                 />
                             </span>
                         </button>
@@ -1052,11 +1209,21 @@ const remove = async (e: Entry) => {
                                     >
                                         <i
                                             class="chip-dot"
-                                            :class="`is-${e.type}`"
+                                            :class="`is-${e.type} status-${e.approval_status}`"
                                             aria-hidden="true"
                                         />
                                         <b>{{ e.user_name }}</b>
                                         {{ typeLabels[e.type] }} ·
+                                        <span
+                                            class="approval-badge"
+                                            :class="`status-${e.approval_status}`"
+                                            >{{
+                                                approvalLabels[
+                                                    e.approval_status
+                                                ]
+                                            }}</span
+                                        >
+                                        ·
                                         {{
                                             e.start_time
                                                 ? `${fmtTime(e.start_time)} – ${fmtTime(e.end_time)}`
@@ -1080,7 +1247,7 @@ const remove = async (e: Entry) => {
                         monthCounts.closed === 1 ? '' : 's'
                     }}
                     · {{ monthCounts.open }} marked operating ·
-                    {{ monthCounts.leave }} leave
+                    {{ monthCounts.leave }} approved leave
                     {{ monthCounts.leave === 1 ? 'entry' : 'entries' }} this
                     month
                 </p>
@@ -1200,7 +1367,7 @@ const remove = async (e: Entry) => {
 
                 <div class="day-entries">
                     <div class="day-entries-head">
-                        <h3>Who's away or working</h3>
+                        <h3>Schedule requests</h3>
                         <button
                             type="button"
                             class="ghost-button"
@@ -1213,7 +1380,7 @@ const remove = async (e: Entry) => {
                         <li v-for="e in selectedEntries" :key="e.id">
                             <i
                                 class="chip-dot"
-                                :class="`is-${e.type}`"
+                                :class="`is-${e.type} status-${e.approval_status}`"
                                 aria-hidden="true"
                             />
                             <div class="entry-main">
@@ -1223,7 +1390,38 @@ const remove = async (e: Entry) => {
                                         typeLabels[e.type]
                                     }}</span></strong
                                 >
+                                <span
+                                    class="approval-badge"
+                                    :class="`status-${e.approval_status}`"
+                                    >{{
+                                        approvalLabels[e.approval_status]
+                                    }}</span
+                                >
                                 <small>{{ entryWhen(e) }}</small>
+                                <div
+                                    v-if="
+                                        canManageDays &&
+                                        e.approval_status === 'pending'
+                                    "
+                                    class="approval-actions day-review"
+                                >
+                                    <button
+                                        type="button"
+                                        class="ghost-button reject-action"
+                                        :disabled="reviewingId !== null"
+                                        @click="review(e, 'rejected')"
+                                    >
+                                        Reject
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="primary-action approve-action"
+                                        :disabled="reviewingId !== null"
+                                        @click="review(e, 'approved')"
+                                    >
+                                        Approve
+                                    </button>
+                                </div>
                                 <small v-if="e.note" class="entry-note">{{
                                     e.note
                                 }}</small>
@@ -1239,6 +1437,7 @@ const remove = async (e: Entry) => {
                                 </button>
                                 <button
                                     type="button"
+                                    v-if="canRemove(e)"
                                     class="icon-button danger"
                                     :aria-label="`Remove ${e.user_name}'s ${typeLabels[e.type].toLowerCase()}`"
                                     @click="remove(e)"
@@ -1403,6 +1602,10 @@ const remove = async (e: Entry) => {
                             />
                         </label>
 
+                        <p class="approval-hint">
+                            New requests and edits stay pending until an admin
+                            approves them.
+                        </p>
                         <div class="dialog-actions">
                             <button
                                 type="button"
@@ -1420,8 +1623,8 @@ const remove = async (e: Entry) => {
                                     saving
                                         ? 'Saving…'
                                         : editingId
-                                          ? 'Save changes'
-                                          : 'Add to schedule'
+                                          ? 'Resubmit for approval'
+                                          : 'Submit for approval'
                                 }}
                             </button>
                         </div>
@@ -1433,6 +1636,103 @@ const remove = async (e: Entry) => {
 </template>
 
 <style scoped>
+.approval-panel {
+    display: grid;
+    gap: 12px;
+}
+.approval-heading {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.approval-heading h3 {
+    font-size: 18px;
+    font-weight: 800;
+}
+.approval-count {
+    display: inline-block;
+    background: #fbf1d8;
+    color: #6e5210;
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 12px;
+}
+.approval-hint {
+    font-size: 12px;
+    color: #68665f;
+}
+.approval-list {
+    display: grid;
+    gap: 8px;
+}
+.approval-request {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid #ece5da;
+    border-radius: 8px;
+    padding: 12px;
+    background: #fff;
+}
+.approval-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.approval-actions button {
+    min-height: 40px;
+}
+.approve-action {
+    background: #376229;
+}
+.reject-action {
+    color: #a03015;
+}
+.approval-badge {
+    display: inline-block;
+    align-self: flex-start;
+    width: fit-content;
+    border-radius: 99px;
+    padding: 3px 7px;
+    font-size: 10px;
+    font-weight: 800;
+    background: #e7f1e2;
+    color: #2b4e1f;
+}
+.status-pending {
+    background: #fbf1d8 !important;
+    color: #6e5210 !important;
+    border: 1px dashed #af8830 !important;
+}
+.status-rejected {
+    background: #f1eae5 !important;
+    color: #765348 !important;
+    border: 1px solid #d6c8bf !important;
+}
+.chip-dot.status-pending {
+    background: #d6a531 !important;
+}
+.chip-dot.status-rejected {
+    background: #c1b4ac !important;
+}
+.day-review {
+    margin-top: 5px;
+}
+@media (max-width: 640px) {
+    .approval-request {
+        align-items: stretch;
+        flex-direction: column;
+    }
+    .approval-actions button {
+        flex: 1;
+        justify-content: center;
+        min-height: 44px;
+    }
+}
+
 .schedule-page {
     background: #f6f2e9;
     color: #24231e;

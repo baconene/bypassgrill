@@ -90,6 +90,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/schedule', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'index']);
         Route::post('/schedule/entries', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'storeEntry']);
         Route::put('/schedule/entries/{entry}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'updateEntry']);
+        Route::patch('/schedule/entries/{entry}/decision', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'decideEntry'])->middleware('role:admin');
         Route::delete('/schedule/entries/{entry}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'destroyEntry']);
         Route::put('/schedule/days/{date}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'setDay']);
         Route::delete('/schedule/days/{date}', [\App\Http\Controllers\Api\V1\ScheduleController::class, 'clearDay']);

@@ -188,6 +188,69 @@ class SchedulerAndStaffRoleTest extends TestCase
         $this->assertNotContains($outsider->id, array_column($summary['roster'], 'id'));
     }
 
+    public function test_all_staff_schedule_types_require_explicit_admin_approval(): void
+    {
+        $date = now()->toDateString();
+        $this->actingAs($this->staff);
+        $ids = [];
+        foreach (['shift', 'leave', 'out'] as $type) {
+            $response = $this->postJson('/api/v1/schedule/entries', [
+                'type' => $type, 'start_date' => $date, 'end_date' => $date,
+                'start_time' => '10:00', 'end_time' => '18:00',
+                'approval_status' => 'approved', 'reviewed_by' => $this->admin->id,
+            ])->assertCreated()->assertJsonPath('approval_status', 'pending')->assertJsonPath('reviewed_by', null);
+            $ids[$type] = $response->json('id');
+            $this->patchJson("/api/v1/schedule/entries/{$ids[$type]}/decision", [
+                'approval_status' => 'approved', 'approval_version' => 1,
+            ])->assertForbidden();
+        }
+        // The cashier role must not grant scheduler approval either.
+        $this->staff->assignRole('cashier');
+        $this->actingAs($this->staff->fresh())->patchJson("/api/v1/schedule/entries/{$ids['shift']}/decision", [
+            'approval_status' => 'approved', 'approval_version' => 1,
+        ])->assertForbidden();
+        $this->getJson('/api/v1/schedule')->assertJsonCount(0, 'pending_approvals');
+        $this->withoutVite()->get('/my-pay')->assertInertia(fn ($page) => $page
+            ->component('MyPay')->where('schedule.0.approval_status', 'pending'));
+        $this->actingAs($this->admin)->getJson('/api/v1/schedule')->assertJsonCount(3, 'pending_approvals');
+        $this->withoutVite()->get('/dashboard')->assertInertia(fn ($page) => $page
+            ->component('Dashboard')->where('scheduleToday.entries', []));
+
+        $this->patchJson("/api/v1/schedule/entries/{$ids['shift']}/decision", [
+            'approval_status' => 'approved', 'approval_version' => 1,
+        ])->assertOk()->assertJsonPath('approval_status', 'approved')->assertJsonPath('reviewed_by', $this->admin->id);
+        $this->patchJson("/api/v1/schedule/entries/{$ids['leave']}/decision", [
+            'approval_status' => 'rejected', 'approval_version' => 1,
+        ])->assertOk()->assertJsonPath('approval_status', 'rejected');
+        $this->getJson('/api/v1/schedule')->assertJsonCount(1, 'pending_approvals');
+        $this->withoutVite()->get('/dashboard')->assertInertia(fn ($page) => $page
+            ->component('Dashboard')->has('scheduleToday.entries', 1)->where('scheduleToday.entries.0.type', 'shift'));
+
+        $this->actingAs($this->staff)->deleteJson("/api/v1/schedule/entries/{$ids['shift']}")->assertForbidden();
+        $this->putJson("/api/v1/schedule/entries/{$ids['shift']}", [
+            'type' => 'shift', 'start_date' => $date, 'end_date' => $date,
+            'start_time' => '12:00', 'end_time' => '18:00', 'approval_status' => 'approved',
+        ])->assertOk()->assertJsonPath('approval_status', 'pending')->assertJsonPath('approval_version', 2)->assertJsonPath('reviewed_by', null);
+        $this->actingAs($this->admin)->patchJson("/api/v1/schedule/entries/{$ids['shift']}/decision", [
+            'approval_status' => 'approved', 'approval_version' => 1,
+        ])->assertConflict();
+        $this->patchJson("/api/v1/schedule/entries/{$ids['shift']}/decision", [
+            'approval_status' => 'approved', 'approval_version' => 2,
+        ])->assertOk()->assertJsonPath('approval_status', 'approved');
+        $this->patchJson("/api/v1/schedule/entries/{$ids['shift']}/decision", [
+            'approval_status' => 'rejected', 'approval_version' => 2,
+        ])->assertConflict();
+    }
+
+    public function test_pending_queue_includes_requests_outside_the_viewed_month_and_admin_entries_require_review(): void
+    {
+        $this->actingAs($this->admin)->postJson('/api/v1/schedule/entries', [
+            'user_id' => $this->staff->id, 'type' => 'leave',
+            'start_date' => '2027-09-02', 'end_date' => '2027-09-03',
+        ])->assertCreated()->assertJsonPath('approval_status', 'pending');
+        $this->getJson('/api/v1/schedule?month=2027-01')->assertJsonCount(0, 'entries')->assertJsonCount(1, 'pending_approvals');
+    }
+
     public function test_guests_cannot_see_the_schedule(): void
     {
         $this->getJson('/api/v1/schedule')->assertUnauthorized();

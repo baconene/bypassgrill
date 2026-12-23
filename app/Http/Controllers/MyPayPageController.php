@@ -80,6 +80,7 @@ class MyPayPageController extends Controller
                 'start_time' => $e->start_time ? substr($e->start_time, 0, 5) : null,
                 'end_time' => $e->end_time ? substr($e->end_time, 0, 5) : null,
                 'note' => $e->note,
+                'approval_status' => $e->approval_status,
             ])->values(),
             'closedDays' => $closedDays->map(fn ($d) => [
                 'date' => substr((string) $d->date, 0, 10),

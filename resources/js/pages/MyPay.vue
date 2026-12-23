@@ -47,6 +47,7 @@ interface Payroll {
 interface ScheduleEntry {
     id: number;
     type: 'leave' | 'out' | 'shift';
+    approval_status: 'pending' | 'approved' | 'rejected';
     start_date: string;
     end_date: string;
     start_time: string | null;
@@ -122,6 +123,11 @@ const statusLabel: Record<Payroll['status'], string> = {
     approved: 'Approved',
     paid: 'Paid',
 };
+const scheduleApprovalLabel = {
+    pending: 'Pending approval',
+    approved: 'Approved',
+    rejected: 'Rejected',
+} as const;
 const scheduleLabel: Record<ScheduleEntry['type'], string> = {
     leave: 'Leave',
     out: 'Out',
@@ -306,7 +312,12 @@ const shiftOccurrences = computed(() => {
     }[] = [];
 
     for (const e of props.schedule) {
-        if (e.type !== 'shift' || !e.start_time || !e.end_time) {
+        if (
+            e.approval_status !== 'approved' ||
+            e.type !== 'shift' ||
+            !e.start_time ||
+            !e.end_time
+        ) {
             continue;
         }
 
@@ -363,6 +374,7 @@ const strip = computed(() => {
         );
         const list = entriesOn(date);
         const closed = closedMap.value.has(date);
+        const approved = list.filter((e) => e.approval_status === 'approved');
 
         return {
             date,
@@ -371,8 +383,12 @@ const strip = computed(() => {
             list,
             kind: closed
                 ? 'closed'
-                : (list.find((e) => e.type !== 'shift')?.type ??
-                  (list.length ? 'shift' : 'none')),
+                : (approved.find((e) => e.type !== 'shift')?.type ??
+                  (approved.length
+                      ? 'shift'
+                      : list.some((e) => e.approval_status === 'pending')
+                        ? 'pending'
+                        : 'none')),
         };
     });
 });
@@ -395,7 +411,12 @@ const daysOffSoon = computed(
     () =>
         strip.value
             .slice(0, 7)
-            .filter((d) => d.list.some((e) => e.type === 'leave')).length,
+            .filter((d) =>
+                d.list.some(
+                    (e) =>
+                        e.type === 'leave' && e.approval_status === 'approved',
+                ),
+            ).length,
 );
 const upcoming = computed(() =>
     props.schedule.filter((e) => e.end_date >= today),
@@ -833,17 +854,17 @@ onUnmounted(() => {
                     </template>
                     <template v-else>
                         <p class="mono">Next shift</p>
-                        <strong>None plotted yet</strong>
-                        <span>Your shifts will count down here.</span>
+                        <strong>No approved shifts yet</strong>
+                        <span>Your approved shifts will count down here.</span>
                     </template>
                     <div class="hero-stats">
                         <div>
                             <b>{{ Math.round(weekHours * 10) / 10 }}</b>
-                            <small>hours in the next 7 days</small>
+                            <small>approved hours in the next 7 days</small>
                         </div>
                         <div>
                             <b>{{ daysOffSoon }}</b>
-                            <small>leave days this week</small>
+                            <small>approved leave days this week</small>
                         </div>
                     </div>
                 </section>
@@ -875,7 +896,7 @@ onUnmounted(() => {
                                 },
                             ]"
                             :aria-pressed="d.date === pickedDate"
-                            :aria-label="`${fmtShort(d.date)}: ${d.closed ? 'store closed' : d.list.length ? d.list.map((e) => scheduleLabel[e.type]).join(', ') : 'nothing plotted'}`"
+                            :aria-label="`${fmtShort(d.date)}: ${d.closed ? 'store closed' : d.list.length ? d.list.map((e) => scheduleLabel[e.type] + ' (' + scheduleApprovalLabel[e.approval_status] + ')').join(', ') : 'nothing plotted'}`"
                             @click="pickedDate = d.date"
                         >
                             <small>{{
@@ -889,6 +910,9 @@ onUnmounted(() => {
                         <li><i class="key net" />Working</li>
                         <li><i class="key leave" />Leave</li>
                         <li><i class="key out" />Out</li>
+                        <li>
+                            <i class="key pending-schedule" />Pending approval
+                        </li>
                         <li><i class="key closed" />Store closed</li>
                     </ul>
 
@@ -906,13 +930,21 @@ onUnmounted(() => {
                                 <li v-for="e in picked.list" :key="e.id">
                                     <i
                                         class="dot"
-                                        :class="`is-${e.type}`"
+                                        :class="`is-${e.type} status-${e.approval_status}`"
                                         aria-hidden="true"
                                     />
                                     <span>
                                         <strong>{{
                                             scheduleLabel[e.type]
                                         }}</strong>
+                                        <small
+                                            :class="`schedule-status status-${e.approval_status}`"
+                                            >{{
+                                                scheduleApprovalLabel[
+                                                    e.approval_status
+                                                ]
+                                            }}</small
+                                        >
                                         <small>{{
                                             e.start_time
                                                 ? `${fmtTime(e.start_time)} – ${fmtTime(e.end_time)}`
@@ -939,11 +971,17 @@ onUnmounted(() => {
                         <li v-for="e in upcoming" :key="e.id">
                             <i
                                 class="dot"
-                                :class="`is-${e.type}`"
+                                :class="`is-${e.type} status-${e.approval_status}`"
                                 aria-hidden="true"
                             />
                             <span>
                                 <strong>{{ scheduleLabel[e.type] }}</strong>
+                                <small
+                                    :class="`schedule-status status-${e.approval_status}`"
+                                    >{{
+                                        scheduleApprovalLabel[e.approval_status]
+                                    }}</small
+                                >
                                 <small>{{ when(e) }}</small>
                                 <small v-if="e.note" class="note">{{
                                     e.note
@@ -969,11 +1007,19 @@ onUnmounted(() => {
                             <li v-for="e in recent" :key="e.id">
                                 <i
                                     class="dot"
-                                    :class="`is-${e.type}`"
+                                    :class="`is-${e.type} status-${e.approval_status}`"
                                     aria-hidden="true"
                                 />
                                 <span>
                                     <strong>{{ scheduleLabel[e.type] }}</strong>
+                                    <small
+                                        :class="`schedule-status status-${e.approval_status}`"
+                                        >{{
+                                            scheduleApprovalLabel[
+                                                e.approval_status
+                                            ]
+                                        }}</small
+                                    >
                                     <small>{{ when(e) }}</small>
                                 </span>
                             </li>
@@ -986,6 +1032,27 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.schedule-status {
+    font-weight: 800;
+}
+.schedule-status.status-pending {
+    color: #755714;
+}
+.schedule-status.status-approved {
+    color: #376229;
+}
+.schedule-status.status-rejected {
+    color: #a03015;
+}
+.day.k-pending .mark,
+.key.pending-schedule,
+.dot.status-pending {
+    background: #d6a531 !important;
+}
+.dot.status-rejected {
+    background: #9f8c83 !important;
+}
+
 .my-page {
     --ink: #24231e;
     --muted: #68665f;

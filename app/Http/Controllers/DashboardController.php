@@ -209,7 +209,7 @@ class DashboardController extends Controller
     {
         $today = today()->toDateString();
         $day = \App\Models\OperatingDay::where('date', $today)->first();
-        $entries = \App\Models\StaffSchedule::with('user:id,name')
+        $entries = \App\Models\StaffSchedule::with('user:id,name')->where('approval_status', 'approved')
             ->whereDate('start_date', '<=', $today)->whereDate('end_date', '>=', $today)
             ->orderBy('start_time')->get();
 

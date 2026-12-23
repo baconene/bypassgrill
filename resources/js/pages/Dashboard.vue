@@ -777,7 +777,7 @@ list.push({ label: 'Inventory', icon: Package, href: '/inventory' });
                         </li>
                     </ul>
                     <p v-else class="panel-copy">
-                        No leave, time out or shifts plotted for today.
+                        No approved leave, time out or shifts for today.
                     </p>
                     <Link href="/schedule" class="text-link"
                         >Open the scheduler

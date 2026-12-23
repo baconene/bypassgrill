@@ -9,6 +9,7 @@ use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -53,6 +54,10 @@ class ScheduleController extends Controller
             'me' => $user->id,
             // Admins land on a team overview of the next seven days, whatever month the calendar shows
             'summary' => $this->isAdmin($user) ? $this->weekSummary() : null,
+            'pending_approvals' => $this->isAdmin($user)
+                ? StaffSchedule::with('user:id,name')->where('approval_status', 'pending')
+                    ->orderBy('start_date')->orderBy('id')->get()->map(fn (StaffSchedule $e) => $this->format($e))->values()
+                : [],
         ]);
     }
 
@@ -100,16 +105,54 @@ class ScheduleController extends Controller
 
     public function updateEntry(Request $request, StaffSchedule $entry): JsonResponse
     {
-        $this->authorizeEntry($request, $entry);
-        $entry->update($this->validated($request, $entry));
+        $entry = DB::transaction(function () use ($request, $entry) {
+            $entry = StaffSchedule::query()->lockForUpdate()->findOrFail($entry->id);
+            $this->authorizeEntry($request, $entry);
+            $entry->fill($this->validated($request, $entry));
+            $entry->forceFill([
+                'approval_status' => 'pending',
+                'approval_version' => $entry->approval_version + 1,
+                'reviewed_by' => null,
+                'reviewed_at' => null,
+            ])->save();
+
+            return $entry;
+        });
 
         return response()->json($this->format($entry->fresh()->load('user:id,name')));
     }
 
+    public function decideEntry(Request $request, StaffSchedule $entry): JsonResponse
+    {
+        abort_unless($this->isAdmin($request->user()), 403, 'Only an administrator can approve or reject schedules.');
+        $data = $request->validate([
+            'approval_status' => ['required', Rule::in(['approved', 'rejected'])],
+            'approval_version' => 'required|integer|min:1',
+        ]);
+
+        $entry = DB::transaction(function () use ($request, $entry, $data) {
+            $entry = StaffSchedule::query()->lockForUpdate()->findOrFail($entry->id);
+            abort_unless($entry->approval_status === 'pending' && $entry->approval_version === (int) $data['approval_version'], 409, 'This request has changed or already been reviewed. Refresh the schedule.');
+            $entry->forceFill([
+                'approval_status' => $data['approval_status'],
+                'reviewed_by' => $request->user()->id,
+                'reviewed_at' => now(),
+            ])->save();
+
+            return $entry;
+        });
+
+        return response()->json($this->format($entry->load('user:id,name')));
+    }
+
     public function destroyEntry(Request $request, StaffSchedule $entry): JsonResponse
     {
-        $this->authorizeEntry($request, $entry);
-        $entry->delete();
+        DB::transaction(function () use ($request, $entry) {
+            $entry = StaffSchedule::query()->lockForUpdate()->findOrFail($entry->id);
+            $this->authorizeEntry($request, $entry);
+            abort_if($entry->approval_status === 'approved' && ! $this->isAdmin($request->user()), 403, 'Ask an administrator to remove an approved schedule.');
+            $entry->delete();
+        });
 
         return response()->json(null, 204);
     }
@@ -209,6 +252,10 @@ class ScheduleController extends Controller
             'start_time' => $e->start_time ? substr($e->start_time, 0, 5) : null,
             'end_time' => $e->end_time ? substr($e->end_time, 0, 5) : null,
             'note' => $e->note,
+            'approval_status' => $e->approval_status,
+            'approval_version' => $e->approval_version,
+            'reviewed_by' => $e->reviewed_by,
+            'reviewed_at' => $e->reviewed_at?->toDateTimeString(),
         ];
     }
 }
