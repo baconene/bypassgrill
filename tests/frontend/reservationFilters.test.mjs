@@ -5,7 +5,7 @@ import ts from 'typescript';
 
 const source = fs.readFileSync(new URL('../../resources/js/components/reservations/reservations.ts', import.meta.url), 'utf8');
 const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
-const { matchesOrderType, normalizeOrderTypeFilter, deliveryAddress, orderTypeFilters } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
+const { matchesOrderType, normalizeOrderTypeFilter, deliveryAddress, orderTypeFilters, reservationNote } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
 
 test('all order types and unassigned reservations filter independently', () => {
     const reservations = ['delivery', 'takeout', 'dine_in', null].map((order_type) => ({ order_type }));
@@ -35,4 +35,15 @@ test('delivery addresses appear only for delivery and never in screenshot mode',
     assert.equal(deliveryAddress({ order_type: 'delivery', customer_address: ' ' }, false), 'Address not recorded');
     assert.equal(deliveryAddress({ order_type: 'delivery', customer_address: null }, false), 'Address not recorded');
     assert.equal(deliveryAddress({ order_type: 'delivery' }, true), null);
+});
+
+test('reservation notes display across order types, preserving line breaks, and never in screenshot mode', () => {
+    const notes = '  Extra sauce\nCall on arrival  ';
+    for (const order_type of ['delivery', 'takeout', 'dine_in', null]) {
+        assert.equal(reservationNote({ order_type, notes }, false), 'Extra sauce\nCall on arrival');
+        assert.equal(reservationNote({ order_type, notes }, true), null);
+    }
+    for (const notes of [null, undefined, '', '  \n  ']) {
+        assert.equal(reservationNote({ notes }, false), null);
+    }
 });

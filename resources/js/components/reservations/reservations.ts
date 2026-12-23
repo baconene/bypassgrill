@@ -52,6 +52,9 @@ export const matchesOrderType = (r: Reservation, filter: OrderTypeFilter): boole
 // Addresses are private even when a delivery filter is active in screenshot mode.
 export const deliveryAddress = (r: Reservation, hideNumbers: boolean): string | null =>
     !hideNumbers && r.order_type === 'delivery' ? (r.customer_address?.trim() || 'Address not recorded') : null;
+// Free-text notes may contain private information; never include them in social screenshots.
+export const reservationNote = (r: Reservation, hideNumbers: boolean): string | null =>
+    hideNumbers ? null : (r.notes?.trim() || null);
 export const typeLabel = (type: OrderType | null) =>
     orderTypes.find((t) => t.value === type)?.label ?? 'No order type';
 export const statuses = ['pending', 'confirmed', 'arrived', 'completed', 'cancelled', 'no_show'];

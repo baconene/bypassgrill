@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
-import { CalendarDays, ChevronLeft, ChevronRight, ChevronRight as Go, Eye, EyeOff, MapPin, Plus, RefreshCw, Users } from 'lucide-vue-next';
+import { CalendarDays, ChevronLeft, ChevronRight, ChevronRight as Go, Eye, EyeOff, MapPin, Plus, RefreshCw, StickyNote, Users } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import type { OrderTypeFilter, Reservation } from '@/components/reservations/reservations';
-import { dateKey, dayLabel, deliveryAddress, isActive, matchesOrderType, normalizeOrderTypeFilter, orderTypeFilters, peso, statusClass, statusLabel, timeLabel, totalOf, typeLabel } from '@/components/reservations/reservations';
+import { dateKey, dayLabel, deliveryAddress, isActive, matchesOrderType, normalizeOrderTypeFilter, orderTypeFilters, peso, reservationNote, statusClass, statusLabel, timeLabel, totalOf, typeLabel } from '@/components/reservations/reservations';
 import '@/components/reservations/grill-page.css';
 import api from '@/utils/api';
 
@@ -19,7 +19,7 @@ const rows = ref<Reservation[]>([]);
 const busy = ref(false);
 const todayKey = dateKey(new Date());
 
-// Screenshot mode for social posts: hides counts, guests and money, keeps the
+// Screenshot mode for social posts: hides counts, guests, money, addresses and notes; keeps the
 // booked days shaded, and shortens names to "Maria S." so no customer's full
 // name is posted. Remembered on this device only.
 const HIDE_KEY = 'reservations.hideNumbers';
@@ -252,6 +252,13 @@ onMounted(load);
                         <span v-if="deliveryAddress(r, hideNumbers)" class="flex min-w-0 items-start gap-1.5 rounded-lg bg-[#f6f2e9] px-2.5 py-2 text-xs leading-relaxed text-[#4c4942] sm:ml-[4.75rem]">
                             <MapPin class="mt-0.5 size-3.5 shrink-0 text-[#ad3b19]" aria-hidden="true" />
                             <span class="min-w-0 whitespace-pre-line break-words"><span class="font-bold">Deliver to:</span> {{ deliveryAddress(r, hideNumbers) }}</span>
+                        </span>
+                        <span v-if="reservationNote(r, hideNumbers)" class="flex min-w-0 items-start gap-2 rounded-lg border border-[#dfaa70] border-l-4 border-l-[#ad3b19] bg-[#fff1d9] px-2.5 py-2 text-xs leading-relaxed text-[#573213] sm:ml-[4.75rem]">
+                            <StickyNote class="mt-0.5 size-4 shrink-0 text-[#ad3b19]" aria-hidden="true" />
+                            <span class="min-w-0 flex-1">
+                                <span class="block font-extrabold text-[#983814]">Reservation note</span>
+                                <span class="block whitespace-pre-wrap [overflow-wrap:anywhere]">{{ reservationNote(r, hideNumbers) }}</span>
+                            </span>
                         </span>
                     </Link>
                 </li>
